@@ -2,7 +2,7 @@
 
 Local-first SQL query optimisation lab for SQLite, with DuckDB as an optional second engine. Import a SQLite file or CSV (or a `.duckdb` file, Parquet or CSV into DuckDB), run read-only queries, read the query plan, get index suggestions, and test an index on a disposable copy before you touch anything. Everything runs on your machine.
 
-**Status: Phase 4.** Added: DuckDB as an optional engine (see [DuckDB](#duckdb-optional)).  Phase 3 delivered: Done: import, schema browser, safe SELECT execution, plan tree, plan diagnostics, index candidates, index experiments on copies, warm-run benchmark, experiment history, and the Optimisation Arena (rewrite suggestions, ranked comparison of candidates on copies, history, HTML/JSON reports). Not yet: multi-database comparison. See [docs/LIMITS.md](docs/LIMITS.md) for what the results do and do not mean.
+**Status: Phase 5 (What-If Laboratory) done.** Added in Phase 5: the What-If tab (see [What-If Laboratory](#what-if-laboratory)). Phase 4 added: DuckDB as an optional engine (see [DuckDB](#duckdb-optional)).  Phase 3 delivered: Done: import, schema browser, safe SELECT execution, plan tree, plan diagnostics, index candidates, index experiments on copies, warm-run benchmark, experiment history, and the Optimisation Arena (rewrite suggestions, ranked comparison of candidates on copies, history, HTML/JSON reports). Not yet: multi-database comparison. See [docs/LIMITS.md](docs/LIMITS.md) for what the results do and do not mean.
 
 ## What it does
 
