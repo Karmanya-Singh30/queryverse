@@ -5,10 +5,11 @@ import { I, Icon, PlanTree } from "./parts";
 import Diagnostics from "./Diagnostics";
 import Experiments from "./Experiments";
 import Arena from "./Arena";
+import WhatIf from "./WhatIf";
 import Benchmark from "./Benchmark";
 
-type Tab = "results" | "plan" | "diagnostics" | "experiments" | "arena" | "benchmark";
-const TABS: [Tab, string][] = [["results", "Results"], ["plan", "Plan"], ["diagnostics", "Diagnostics"], ["experiments", "Experiments"], ["arena", "Arena"], ["benchmark", "Benchmark"]];
+type Tab = "results" | "plan" | "diagnostics" | "experiments" | "arena" | "whatif" | "benchmark";
+const TABS: [Tab, string][] = [["results", "Results"], ["plan", "Plan"], ["diagnostics", "Diagnostics"], ["experiments", "Experiments"], ["arena", "Arena"], ["whatif", "What-If"], ["benchmark", "Benchmark"]];
 const names = (): Record<string, string> => JSON.parse(localStorage.getItem("qv-names") || "{}");
 const DEFAULT_SQL = "select c.country, count(*) as orders\nfrom orders o join customers c on c.id = o.customer_id\ngroup by c.country;";
 
@@ -194,6 +195,7 @@ export default function App() {
             <div hidden={tab !== "diagnostics"}><Diagnostics key={db} db={db} duck={duck} sql={sql} timeout={timeout} onTry={(d) => { setDdl(d); setTab("experiments"); }} /></div>
             <div hidden={tab !== "experiments"}>{caps && !caps.index_experiments ? <p className="empty">Index experiments are not supported on DuckDB. Use the Arena to compare query rewrites instead.</p> : <Experiments db={db} sql={sql} ddl={ddl} setDdl={setDdl} timeout={timeout} />}</div>
             <div hidden={tab !== "arena"}><Arena db={db} sql={sql} ddl={ddl} setDdl={setDdl} timeout={timeout} maxRows={maxRows} indexOk={!caps || caps.index_experiments} /></div>
+            <div hidden={tab !== "whatif"}><WhatIf db={db} sql={sql} timeout={timeout} maxRows={maxRows} duck={duck} /></div>
             {duck && <div hidden={tab !== "benchmark"}><Benchmark db={db} sql={sql} timeout={timeout} /></div>}
           </div>
         </section>

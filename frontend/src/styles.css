@@ -73,7 +73,7 @@ th.num, td.num { text-align: right; }
 
 .spin { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: s .7s linear infinite; }
 @keyframes s { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2s; } button, summary::before { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } button, summary::before { transition: none; } }
 
 @media (max-width: 720px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; height: auto; min-height: 100%; }
@@ -144,3 +144,18 @@ button.danger { color: var(--err); border-color: var(--err); }
 .engine-line { margin: 8px 12px; }
 .badge { display: inline-block; padding: 0 6px; border: 1px solid var(--line, currentColor); border-radius: 4px; font-size: 12px; }
 .bar label.check { display: flex; gap: 8px; align-items: center; }
+
+/* What-If (W7): PREDICTION is dashed, MEASURED is solid; the matrix scrolls in its own box. */
+.whatif { display: grid; gap: 16px; padding: 12px; }
+.whatif section, .whatif details.wi-section { border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.wi-pred { border: 1px dashed var(--muted); }
+.wi-meas { border: 2px solid var(--text); }
+.wi-q { margin-block: 8px; }
+.wi-change { display: grid; gap: 8px; margin-block: 8px; }
+.wi-matrix { overflow-x: auto; max-width: 100%; }
+.wi-matrix:focus-visible, .whatif summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.whatif summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
+.whatif .flag { font-weight: 600; border: 1px solid var(--text); border-radius: 4px; padding: 0 6px; }
+@media (max-width: 720px) {
+  .whatif button, .whatif input, .whatif select, .whatif textarea, .whatif .link { min-height: 44px; }
+}
