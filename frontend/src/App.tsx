@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import type { PlanNode, QueryResult, Table } from "./api";
 
+const names = (): Record<string, string> => JSON.parse(localStorage.getItem("qv-names") || "{}");
 const DEFAULT_SQL = "select c.country, count(*) as orders\nfrom orders o join customers c on c.id = o.customer_id\ngroup by c.country;";
 
 const Icon = ({ d }: { d: string }) => (
   <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
 );
-const I = { warn: "M8 2 1.5 13.5h13zM8 6.5v3.5M8 12v.01", up: "M8 11V3M4.5 6.5 8 3l3.5 3.5M3 13h10", play: "M4 3l9 5-9 5z" };
+const I = { warn: "M8 2 1.5 13.5h13zM8 6.5v3.5M8 12v.01", file: "M4 1.5h5l3 3v10H4zM9 1.5v3h3M8 8v4M6 10h4", play: "M4 3l9 5-9 5z" };
 
 function SchemaTree({ tables }: { tables: Table[] }) {
   return (
@@ -43,7 +44,7 @@ function Grid({ r }: { r: QueryResult }) {
     <>
       <div className="scroll">
         <table>
-          <thead><tr>{r.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+          <thead><tr>{r.columns.map((c, j) => <th key={c} className={typeof r.rows[0]?.[j] === "number" ? "num" : ""}>{c}</th>)}</tr></thead>
           <tbody>
             {r.rows.map((row, i) => (
               <tr key={i}>
@@ -116,6 +117,7 @@ export default function App() {
     setImportErr("");
     try {
       const { id } = await api.importDb(f);
+      localStorage.setItem("qv-names", JSON.stringify({ ...names(), [id]: f.name }));
       setDbs(await api.listDbs());
       await select(id);
     } catch (e) { setImportErr((e as Error).message); }
@@ -132,10 +134,10 @@ export default function App() {
           <label>Database
             <select value={db} onChange={(e) => select(e.target.value)} disabled={!dbs.length}>
               {!dbs.length && <option value="">None imported</option>}
-              {dbs.map((d) => <option key={d} value={d}>{d}</option>)}
+              {dbs.map((d) => <option key={d} value={d}>{names()[d] ?? d}</option>)}
             </select>
           </label>
-          <button type="button" onClick={() => file.current?.click()}><Icon d={I.up} /> Import SQLite or CSV</button>
+          <button type="button" onClick={() => file.current?.click()}><Icon d={I.file} /> Import SQLite or CSV</button>
           <input ref={file} type="file" accept=".db,.sqlite,.sqlite3,.csv" hidden onChange={(e) => upload(e.target.files?.[0])} />
           {importErr && <p className="err" role="alert">{importErr}</p>}
         </div>
@@ -160,7 +162,8 @@ export default function App() {
         <section className="out" aria-label="Output">
           <div role="tablist" aria-label="Output">
             {(["results", "plan"] as const).map((t) => (
-              <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t === "results" ? "Results" : "Plan"}</button>
+              <button key={t} role="tab" aria-selected={tab === t} tabIndex={tab === t ? 0 : -1} onClick={() => setTab(t)}
+                onKeyDown={(e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { const n = t === "results" ? "plan" : "results"; setTab(n); (e.currentTarget.parentElement?.querySelectorAll<HTMLElement>("[role=tab]")[n === "plan" ? 1 : 0])?.focus(); } }}>{t === "results" ? "Results" : "Plan"}</button>
             ))}
           </div>
           <div role="tabpanel" className="panel">

@@ -29,14 +29,18 @@ button:hover:not(:disabled) { background: var(--panel); }
 button:disabled { opacity: .5; cursor: not-allowed; }
 button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
 button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, #000); }
-kbd { font: 11px var(--mono); opacity: .8; }
+kbd { font: 12px var(--mono); opacity: .8; }
 
 .tree, .tree ul { list-style: none; margin: 0; padding: 0; }
 .tree > li { border-bottom: 1px solid var(--line); }
-summary { display: flex; justify-content: space-between; gap: 8px; padding: 6px 12px; cursor: pointer; font-weight: 600; }
+summary { display: flex; align-items: center; gap: 8px; padding: 6px 12px; cursor: pointer; font-weight: 600; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); transition: transform 120ms; flex: none; }
+details[open] > summary::before { transform: rotate(45deg); }
+summary .name { flex: 1; }
 summary:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
 .col { display: flex; justify-content: space-between; gap: 8px; padding: 2px 12px 2px 24px; font-family: var(--mono); font-size: 12px; }
-.pk { font-size: 10px; color: var(--accent); text-decoration: none; }
+.pk { font-size: 11px; color: var(--accent); text-decoration: none; }
 .muted { color: var(--muted); font-weight: 400; }
 .num { font-variant-numeric: tabular-nums; text-align: right; }
 
@@ -57,7 +61,7 @@ textarea { font-family: var(--mono); font-size: 13px; min-height: 120px; max-hei
 table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 12px; }
 th, td { padding: 4px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; text-align: left; }
 th { position: sticky; top: 0; background: var(--panel); font-weight: 600; font-family: var(--sans); }
-td.num { text-align: right; }
+th.num, td.num { text-align: right; }
 .foot { margin: 0; padding: 6px 12px; border-top: 1px solid var(--line); color: var(--muted); background: var(--panel); }
 
 .plan, .plan ul { list-style: none; margin: 0; padding: 0; }
@@ -65,11 +69,11 @@ td.num { text-align: right; }
 .plan ul { margin-left: 14px; padding-left: 10px; border-left: 1px solid var(--line); }
 .step { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 3px 0; }
 .step code { font-family: var(--mono); font-size: 12px; }
-.flag { display: inline-flex; align-items: center; gap: 4px; background: var(--warn-bg); color: var(--warn); padding: 1px 6px; border-radius: 3px; font-size: 11px; font-weight: 600; }
+.flag { display: inline-flex; align-items: center; gap: 4px; background: var(--warn-bg); color: var(--warn); padding: 1px 6px; border-radius: 3px; font-size: 12px; font-weight: 600; }
 
 .spin { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: s .7s linear infinite; }
 @keyframes s { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2s; } button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2s; } button, summary::before { transition: none; } }
 
 @media (max-width: 720px) {
   .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; min-height: 100%; }
