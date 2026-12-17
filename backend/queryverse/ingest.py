@@ -55,7 +55,8 @@ def add_csv(ws: Workspace, path, table="data", engine="sqlite") -> str:
     con = eng.create(d / "base.db")  # duckdb: sandboxed handle, values arrive as bound params only, no file is ever read by SQL
     try:
         t = _ident(table, "data")
-        cols = ",".join('"%s" %s' % (n, k) for n, k in zip(names, types))
+        wide = {"INTEGER": "BIGINT", "REAL": "DOUBLE"} if engine == "duckdb" else {}  # duckdb INTEGER is int32 and REAL float32
+        cols = ",".join('"%s" %s' % (n, wide.get(k, k)) for n, k in zip(names, types))
         con.execute(f'create table "{t}" ({cols})')
         ins = f'insert into "{t}" values ({",".join("?" * len(names))})'
         data = ([(conv[k](v) if v != "" else None) for v, k in zip(row, types)] for row in _rows(path, len(names)))
@@ -108,10 +109,14 @@ def add_parquet(ws: Workspace, path, table="data") -> str:
 def schema(con, engine="sqlite") -> list[dict]:
     if engine == "duckdb":
         out = []
-        for (t,) in con.execute("select table_name from duckdb_tables() where not internal order by 1").fetchall():
-            cols = [{"name": n, "type": ty, "pk": False} for n, ty in con.execute("select column_name, data_type from duckdb_columns() where table_name=? order by column_index", [t]).fetchall()]
-            q = t.replace('"', '""')
-            out.append({"table": t, "columns": cols, "indexes": [], "rows": con.execute(f'select count(*) from "{q}"').fetchone()[0]})
+        for sch, t in con.execute("select schema_name, table_name from duckdb_tables() where not internal order by 1, 2").fetchall():
+            cols = [{"name": n, "type": ty, "pk": False} for n, ty in con.execute("select column_name, data_type from duckdb_columns() where schema_name=? and table_name=? order by column_index", [sch, t]).fetchall()]
+            q = t.replace('"', '""'); sq = sch.replace('"', '""')
+            try:
+                n = con.execute(f'select count(*) from "{sq}"."{q}"').fetchone()[0]
+            except Exception:  # a hostile/odd table must not 500 the whole schema
+                n = None
+            out.append({"table": t if sch == "main" else f"{sch}.{t}", "columns": cols, "indexes": [], "rows": n})
         return out
     out = []
     for name, sql in con.execute("select name, sql from sqlite_master where type='table' and name not like 'sqlite_%' order by name"):

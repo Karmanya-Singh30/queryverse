@@ -31,7 +31,7 @@ def test_check_sql_hook_called_and_sqlite_unchanged(shop, ws):
     con = ws.open_base(ws.add_sqlite(shop))
     calls = []
     class E(SqliteEngine):
-        def check_sql(self, sql): calls.append(sql); raise Rejected("nope")
+        def check_sql(self, sql, con=None): calls.append(sql); raise Rejected("nope")
     engmod._ENGINES["fake"] = E()
     try:
         with pytest.raises(Rejected, match="nope"): execsql.run(con, "select 1", engine="fake")

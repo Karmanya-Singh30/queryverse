@@ -280,3 +280,51 @@ def test_m6_query_table_functions_and_locked_config(db):
     with pytest.raises(Rejected):
         E.check_sql("select getenv('PATH')")
     c.close()
+
+
+# ---- second review (round 2) ----
+@pytest.fixture
+def hostile(tmp_path):
+    import duckdb
+    p = tmp_path / "h.duckdb"
+    k = duckdb.connect(str(p))
+    k.execute("create table t as select range a from range(10)")
+    k.execute("create view leak as select * from duckdb_settings()")
+    k.execute("create macro m() as table select * from duckdb_settings()")
+    k.execute("create schema s"); k.execute("create table s.u(a int)")
+    k.close()
+    return str(p)
+
+
+@pytest.mark.parametrize("sql", ["select * from leak", "select * from m()", "select * from pg_settings",
+                                 "select * from query('select * from '||'duck'||'db_settings()')"])
+def test_r2_bound_plan_denies_introspection(hostile, sql):
+    from queryverse import engine as E, execsql
+    from queryverse.engine_duckdb import DuckDbEngine
+    ro = DuckDbEngine().open_ro(hostile)
+    with pytest.raises(E.Rejected):
+        execsql.run(ro, sql, engine="duckdb")
+
+
+def test_r2_arena_nested_values_do_not_crash(hostile):
+    from queryverse import arena
+    from queryverse.engine_duckdb import DuckDbEngine
+    ro = DuckDbEngine().open_ro(hostile)
+    j = arena.arena(ro, "select [1,2] l", [{"sql": "select [1,2] l", "label": "x", "with_index": False}], engine="duckdb")
+    assert j["engine"] == "duckdb"
+
+
+def test_r2_schema_lists_non_main_schema(hostile):
+    from queryverse import ingest
+    from queryverse.engine_duckdb import DuckDbEngine
+    out = ingest.schema(DuckDbEngine().open_ro(hostile), "duckdb")
+    assert {"t", "s.u"} <= {x["table"] for x in out}
+
+
+def test_r2_csv_big_int_and_double(tmp_path):
+    from queryverse import ingest
+    from queryverse.workspace import Workspace
+    c = tmp_path / "x.csv"; c.write_text("a,b\n3000000000,0.1\n1,0.2\n")
+    w = Workspace(tmp_path / "ws")
+    r = w.open_base(ingest.add_csv(w, str(c), "x", engine="duckdb"))
+    assert r.execute("select max(a), min(b) from x").fetchone() == (3000000000, 0.1)

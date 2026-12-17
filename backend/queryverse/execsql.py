@@ -53,7 +53,7 @@ def run(con, sql: str, timeout=5.0, max_rows=1000, params=(), raw=False, engine=
     if not sql.strip():
         raise Rejected("empty statement")
     eng = get_engine(engine)
-    eng.check_sql(sql)
+    eng.check_sql(sql, con)
     t0 = time.perf_counter()
     with eng.guarded(con, timeout):
         cur = con.execute(sql, params)  # sqlite3 refuses multiple statements in one execute

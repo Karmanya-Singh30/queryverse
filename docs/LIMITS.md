@@ -54,6 +54,13 @@ Bounds: one wall-clock budget (120 s) covers copies, index build, size scan, exp
 - Sandbox: read-only single SELECT/WITH, external access and extension loading off, 512 MB memory, 2 threads, 1 GB temp cap, timeout by `interrupt`, row and byte caps (nested values counted). The introspection denylist (`duckdb_*`, `pragma_*`, `current_setting`, `getenv`, `getvariable`) is a text scan, so a string literal containing one of those names is also rejected.
 - Parquet and CSV import has a row cap; a small compressed file can still expand to a lot of rows within that cap.
 - Diagnostics thresholds (10k rows for a "large" scan or sort, 10x for an estimate gap) are the author's choices, not tuned. "Filtered scan reads many rows" fires on scan size, not selectivity: it also fired where the filter kept 90% of rows.
-- The D3 sandbox review had six minor findings (M1-M6) that were not fixed, and the review did not get a second pass after the fixes. Findings are in the local `.ceo/review-D3.md`, which is not in the repo.
+- Memory (512 MB), thread (2) and temp (1 GB) caps are per DuckDB instance. A DuckDB Arena run holds the base plus one disposable copy, so about twice the per-instance cap; a test pins that it opens exactly one copy.
+- An uploaded `.duckdb` is parsed by DuckDB itself, so DuckDB's own file-parsing surface is in scope. Views over `read_text` and similar in an uploaded file fail at query time because external access is off (tested).
+- The DuckDB denylist is checked on the SQL text and again on the bound plan (`EXPLAIN`), so views, macros, `pg_settings` and `query('..'||'..')` that reach `duckdb_*` functions are refused. Not covered by that check: pragma-style table functions that are not `duckdb_*`/`pragma_*` (e.g. `checkpoint`, `write_log`); not shown to leak anything, not exhaustively listed.
+- One huge cell (e.g. `select range(40000000)`) is converted to Python in a single step: the timeout cannot interrupt that, and the byte cap is only checked afterwards. Smaller shapes time out or truncate cleanly (checked at 4M elements). Open.
+- `/plan?analyze=true` on DuckDB copies the whole base database per call with no concurrency slot or size check, and `experiment_copy` ignores a `.wal`. Open.
+- Parquet/CSV import caps rows, not expanded bytes (compressible data can exceed the 200 MB upload size), and the Parquet import connection is not sandboxed (external access on). Open.
+- `_con()` handles in `/query`, `/plan`, `/schema`, `/rewrites` are not closed explicitly; on Windows this can block deleting a database until GC. Open.
+- A copy of a database with un-checkpointed WAL includes the `.wal` file, so it matches what the base shows.
 - Index experiments and index candidates are refused on DuckDB.
 

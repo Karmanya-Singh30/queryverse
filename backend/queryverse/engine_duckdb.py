@@ -47,7 +47,7 @@ class DuckDbEngine(Engine):
         """Writable connection to a new database file (ingest); same sandbox, trusted caller only."""
         return self._connect(path, False)
 
-    def check_sql(self, sql: str) -> None:
+    def check_sql(self, sql: str, con=None) -> None:
         duckdb = _duckdb()
         try:
             stmts = duckdb.extract_statements(sql)
@@ -60,6 +60,13 @@ class DuckDbEngine(Engine):
         # shortcut: text scan (also hits string literals), quotes stripped so "duckdb_settings"() is caught; upgrade to json_serialize_sql if false positives appear
         if _DENY.search(sql.lower().replace('"', "")):
             raise Rejected("catalog/introspection functions are not allowed")
+        if con is not None:  # the text scan misses names built at bind time (query('..'||'..'), views, macros, pg_settings): scan the bound plan too
+            try:
+                plan = con.execute(f"EXPLAIN (FORMAT json) {sql}").fetchall()[0][1]
+            except duckdb.Error as e:
+                raise Rejected(str(e)) from e
+            if _DENY.search(plan.lower()):
+                raise Rejected("catalog/introspection functions are not allowed")
 
     @contextlib.contextmanager
     def guarded(self, con, timeout):
@@ -85,7 +92,7 @@ class DuckDbEngine(Engine):
 
     def explain(self, con, sql, params=(), timeout=5.0, analyze=False) -> list:
         """Raw rows of EXPLAIN (FORMAT json); analyze=True executes the query, so use it on a disposable copy only."""
-        self.check_sql(sql)
+        self.check_sql(sql, con)
         with self.guarded(con, timeout):
             q = f"EXPLAIN (ANALYZE, FORMAT json) {sql}" if analyze else f"EXPLAIN (FORMAT json) {sql}"
             return con.execute(q, params).fetchall()

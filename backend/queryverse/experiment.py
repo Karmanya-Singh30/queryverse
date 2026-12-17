@@ -52,7 +52,7 @@ def apply_ddl(path: str, ddl: str, timeout: float, engine=None) -> None:
 
 def _multiset(rows) -> Counter:
     '''Type-strict on raw values: blobs compare by content, 1 != 1.0 != '1', 0.0 != -0.0, NaN == NaN.'''
-    return Counter(tuple((type(v).__name__, repr(v) if isinstance(v, float) else v) for v in r) for r in rows)
+    return Counter(tuple((type(v).__name__, repr(v) if isinstance(v, (float, list, dict, tuple)) else v) for v in r) for r in rows)  # nested DuckDB values (LIST/STRUCT/MAP) are unhashable: compare by repr
 
 
 def _bytes(path: str) -> int:
@@ -93,7 +93,7 @@ def benchmark(base, sql: str, timeout=5.0, max_rows=10000, runs=5, engine=None) 
     eng = get_engine(engine)
     if eng.db_bytes(base) > MAX_DB_BYTES:
         raise Rejected("database too large for a benchmark copy")
-    eng.check_sql(sql)
+    eng.check_sql(sql, base)
     d = tempfile.mkdtemp(prefix="qv-exp-")
     con = None
     try:
