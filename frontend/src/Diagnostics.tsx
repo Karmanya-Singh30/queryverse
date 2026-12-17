@@ -34,7 +34,7 @@ export default function Diagnostics({ db, sql, timeout, onTry, duck }: { db: str
         <span className="muted">{duck ? "Reads the DuckDB plan. Row counts are estimates unless you tick the box above." : "Reads the plan and the query text. SQLite gives no cost numbers, so nothing here is a cost estimate."}</span>
       </div>
       {err && <p className="err" role="alert">{err} Fix the SQL in the editor and diagnose again.</p>}
-      {!data && !err && <p className="empty">{db ? "Diagnose the query in the editor to see slow spots and index ideas." : "Choose or import a database first."}</p>}
+      {!data && !err && <p className="empty">{db ? "Diagnose the query in the editor to see slow spots" + (duck ? "." : " and index ideas.") : "Choose or import a database first."}</p>}
       {data && (
         <>
           <section aria-labelledby="h-find">

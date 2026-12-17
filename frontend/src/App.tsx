@@ -152,7 +152,7 @@ export default function App() {
           <input ref={file} type="file" accept={engine === "duckdb" ? ".duckdb,.parquet,.csv" : ".db,.sqlite,.sqlite3,.csv"} hidden onChange={(e) => upload(e.target.files?.[0])} />
           {importErr && <p className="err" role="alert">{importErr}</p>}
         </div>
-        {info && <p className="muted">Engine: <span className="badge" title={`This database runs on ${duck ? "DuckDB" : "SQLite"}`}>{duck ? "DuckDB" : "SQLite"}</span></p>}
+        {info && <p className="muted engine-line">Engine:<span className="badge" title={`This database runs on ${duck ? "DuckDB" : "SQLite"}`}>{duck ? "DuckDB" : "SQLite"}</span></p>}
         {tables.length ? <SchemaTree tables={tables} /> : <p className="empty">Import a database to see its tables. The original file is never modified; a copy is stored in the workspace.</p>}
       </aside>
 

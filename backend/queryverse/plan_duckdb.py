@@ -3,7 +3,7 @@
 Nodes: id, detail, children, op, full_scan (as SQLite) + name, est_rows, actual_rows (ANALYZE), rows_scanned (ANALYZE), time (s, ANALYZE).
 No index advice: DuckDB has capability indexes=False.
 """
-import json, os
+import json, os, re
 from .engine import get_engine
 from .execsql import Rejected, check_limits
 
@@ -24,7 +24,8 @@ def _int(v):
 def _detail(name, ex):
     parts = [name]
     if ex.get("Table"):
-        parts.append(ex["Table"])
+        # drop the catalog prefix (it is the disposable copy's name under Analyze)
+        parts.append(re.sub(r'^("[^"]+"|\w+)\.main\.', "", ex["Table"]))
     for k in ("Join Type", "Conditions", "Filters", "Order By", "Top"):
         if ex.get(k):
             parts.append(f"{k}: {ex[k]}")
