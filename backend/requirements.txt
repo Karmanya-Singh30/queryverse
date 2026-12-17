@@ -1,3 +1,4 @@
 fastapi
 uvicorn
 python-multipart
+sqlglot==30.40.0

@@ -1,7 +1,7 @@
 import os, tempfile
 from fastapi import FastAPI, HTTPException, UploadFile
 from pydantic import BaseModel
-from . import diagnose, execsql, ingest, plan
+from . import candidates, diagnose, execsql, ingest, plan
 from .workspace import Workspace
 
 MAX_UPLOAD = 200 << 20
@@ -77,3 +77,11 @@ def get_diagnose(id_: str, q: Q):
 @app.get("/api/dbs/{id_}/indexes")
 def get_indexes(id_: str):
     return diagnose.indexes(_con(id_))
+
+
+@app.post("/api/dbs/{id_}/candidates")
+def get_candidates(id_: str, q: Q):
+    try:
+        return candidates.candidates(_con(id_), q.sql, timeout=q.timeout)
+    except execsql.Rejected as e:
+        raise HTTPException(400, str(e))
