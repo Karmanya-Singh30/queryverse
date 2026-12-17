@@ -172,3 +172,16 @@ def test_endpoint_rejects_huge_body(shop, ws, monkeypatch):
     monkeypatch.setattr(appmod, "ws", ws)
     i = ws.add_sqlite(shop)
     assert TestClient(appmod.app).post(f"/api/dbs/{i}/experiment", json={"sql": JOIN, "ddl": "x" * 100000}).status_code == 422
+
+
+def test_sweep_stale_removes_only_old_qv_exp_dirs():
+    import os, time
+    old, new, other = (tempfile.mkdtemp(prefix=p) for p in ("qv-exp-", "qv-exp-", "keep-"))
+    os.utime(old, (time.time() - 7200,) * 2)
+    os.utime(other, (time.time() - 7200,) * 2)
+    try:
+        experiment.sweep_stale()
+        assert not os.path.exists(old) and os.path.exists(new) and os.path.exists(other)
+    finally:
+        for d in (old, new, other):
+            os.path.exists(d) and os.rmdir(d)

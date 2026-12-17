@@ -7,6 +7,7 @@ from .workspace import Workspace
 MAX_UPLOAD = 200 << 20
 app = FastAPI(title="QUERYVERSE")
 ws = Workspace(os.environ.get("QV_WORKSPACE", "workspace"))
+experiment.sweep_stale()  # dirs of a crashed earlier run; an in-flight experiment is younger than 1h
 
 
 class Q(BaseModel):

@@ -105,6 +105,19 @@ def _names(con) -> set:
     return {r[0].lower() for r in con.execute("select name from sqlite_master")}
 
 
+def sweep_stale(max_age_s=3600) -> int:
+    """Remove qv-exp-* temp dirs older than max_age_s (left by a crashed process). Returns how many."""
+    n, root = 0, tempfile.gettempdir()
+    for name in os.listdir(root):
+        p = os.path.join(root, name)
+        try:
+            if name.startswith("qv-exp-") and os.path.isdir(p) and time.time() - os.path.getmtime(p) > max_age_s:
+                shutil.rmtree(p, ignore_errors=True); n += 1
+        except OSError:
+            pass
+    return n
+
+
 def experiment(base: sqlite3.Connection, sql: str, ddl: str, timeout=5.0, max_rows=1000, runs=None) -> dict:
     """`base` is the read-only source handle. `runs` (None = off, else 1..50) adds a warm-run benchmark on the two copies."""
     timeout, max_rows = check_limits(timeout, max_rows)
