@@ -4,7 +4,11 @@ from pathlib import Path
 
 
 def open_ro(path) -> sqlite3.Connection:
-    return sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+    con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+    con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 10_000_000)  # zeroblob/printf/replace blowups error out instead of eating RAM
+    con.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
+    con.execute("pragma trusted_schema=off")  # views/triggers in an untrusted file can't call unsafe functions
+    return con
 
 
 class Workspace:

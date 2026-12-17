@@ -4,13 +4,14 @@ from pydantic import BaseModel
 from . import execsql, ingest, plan
 from .workspace import Workspace
 
+MAX_UPLOAD = 200 << 20
 app = FastAPI(title="QUERYVERSE")
 ws = Workspace(os.environ.get("QV_WORKSPACE", "workspace"))
 
 
 class Q(BaseModel):
     sql: str
-    timeout: float = 5.0
+    timeout: float = 5.0  # NaN/inf rejected in execsql.check_limits
     max_rows: int = 1000
 
 
@@ -31,8 +32,13 @@ async def upload(file: UploadFile):  # uploaded copy is a temp file, deleted aft
     name = (file.filename or "").lower()
     with tempfile.TemporaryDirectory() as t:
         p = os.path.join(t, "upload")
+        n = 0
         with open(p, "wb") as f:
-            f.write(await file.read())
+            while chunk := await file.read(1 << 20):
+                n += len(chunk)
+                if n > MAX_UPLOAD:
+                    raise HTTPException(413, f"upload exceeds {MAX_UPLOAD >> 20} MB")
+                f.write(chunk)
         try:
             return {"id": ingest.add_csv(ws, p, "data") if name.endswith(".csv") else ws.add_sqlite(p)}
         except Exception as e:
@@ -47,7 +53,7 @@ def get_schema(id_: str):
 @app.post("/api/dbs/{id_}/query")
 def query(id_: str, q: Q):
     try:
-        return execsql.run(_con(id_), q.sql, min(q.timeout, 30), min(q.max_rows, 10000))
+        return execsql.run(_con(id_), q.sql, q.timeout, q.max_rows)
     except execsql.Rejected as e:
         raise HTTPException(400, str(e))
 
@@ -55,6 +61,6 @@ def query(id_: str, q: Q):
 @app.post("/api/dbs/{id_}/plan")
 def get_plan(id_: str, q: Q):
     try:
-        return plan.explain(_con(id_), q.sql)
+        return plan.explain(_con(id_), q.sql, timeout=q.timeout)
     except execsql.Rejected as e:
         raise HTTPException(400, str(e))

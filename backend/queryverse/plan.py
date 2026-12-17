@@ -1,16 +1,12 @@
 """EXPLAIN QUERY PLAN -> tree JSON. Plan text only: stock Python sqlite3 has no scanstatus."""
 import sqlite3
-from .execsql import Rejected, _auth
+from .execsql import Rejected, check_limits, guarded
 
 
-def explain(con: sqlite3.Connection, sql: str, params=()) -> list[dict]:
-    con.set_authorizer(_auth)
-    try:
+def explain(con: sqlite3.Connection, sql: str, params=(), timeout=5.0) -> list[dict]:
+    timeout, _ = check_limits(timeout, 1)
+    with guarded(con, timeout):
         rows = con.execute("EXPLAIN QUERY PLAN " + sql, params).fetchall()
-    except sqlite3.Error as e:
-        raise Rejected(str(e)) from e
-    finally:
-        con.set_authorizer(None)
     return build_tree(rows)
 
 
