@@ -29,6 +29,24 @@ def _json_safe(v):
 MAX_RESULT_BYTES = 32 * 1024 * 1024  # per query result held in memory
 
 
+def _size(v, limit):
+    """Approx bytes of a value; walks LIST/STRUCT/MAP (DuckDB) and stops as soon as `limit` is passed. Scalars stay 8 (SQLite unchanged)."""
+    n, stack = 0, [v]
+    while stack and n <= limit:
+        x = stack.pop()
+        if isinstance(x, (str, bytes)):
+            n += len(x)
+        elif isinstance(x, (list, tuple)):
+            n += 8
+            stack.extend(x)
+        elif isinstance(x, dict):
+            n += 8
+            stack.extend(x.keys()); stack.extend(x.values())
+        else:
+            n += 8
+    return n
+
+
 def run(con, sql: str, timeout=5.0, max_rows=1000, params=(), raw=False, engine=None) -> dict:
     """`con` should already be read-only; the authorizer is a second wall, not the only one."""
     timeout, max_rows = check_limits(timeout, max_rows)
@@ -45,7 +63,7 @@ def run(con, sql: str, timeout=5.0, max_rows=1000, params=(), raw=False, engine=
             r = cur.fetchone()  # one row at a time: a row can be huge, so the cap is checked before the next is read
             if r is None:
                 break
-            size += sum(len(v) if isinstance(v, (str, bytes)) else 8 for v in r)
+            size += sum(_size(v, MAX_RESULT_BYTES) for v in r)
             rows.append(r)
             if size > MAX_RESULT_BYTES:  # memory bound: stop reading, report as truncated
                 capped = True

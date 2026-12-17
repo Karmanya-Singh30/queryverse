@@ -143,3 +143,46 @@ def test_missing_duckdb_gives_clear_error(monkeypatch):
     with pytest.raises(Rejected, match="duckdb not installed"):
         get_engine("duckdb")
     assert get_engine("sqlite").name == "sqlite"
+
+
+def test_nested_values_hit_byte_cap(ro):
+    r = execsql.run(ro, "select range(0, 3000000) l from range(20)", engine="duckdb")
+    assert r["bytes_capped"] and len(r["rows"]) < 20
+    r = execsql.run(ro, "select [repeat('x', 1000000)] l from range(100)", engine="duckdb")
+    assert r["bytes_capped"]
+
+
+def test_temp_cap_and_lock(ro):
+    assert ro.execute("select current_setting('max_temp_directory_size')").fetchone()[0] in ("1GB", "953.6 MiB", "1.0 GiB")
+    with pytest.raises(duckdb.Error):
+        ro.execute("set max_temp_directory_size='100GB'")
+
+
+def test_open_ro_twice_and_concurrently(db):
+    a, b = E.open_ro(db), E.open_ro(db)
+    assert execsql.run(b, "select count(*) from t", engine="duckdb")["rows"] == [(1000,)]
+    import concurrent.futures as cf
+    with cf.ThreadPoolExecutor(8) as ex:
+        cons = list(ex.map(lambda _: E.open_ro(db), range(8)))
+    assert all(execsql.run(c, "select 1", engine="duckdb")["rows"] == [(1,)] for c in cons)
+    with pytest.raises(duckdb.Error):
+        b.execute("set enable_external_access=true")
+
+
+def test_stale_interrupt_does_not_poison(ro):
+    for _ in range(200):
+        try:
+            execsql.run(ro, "select sum(a) from range(200000) r(a)", timeout=0.001, engine="duckdb")
+        except Rejected:
+            pass
+    assert execsql.run(ro, "select 42", engine="duckdb")["rows"] == [(42,)]
+
+
+@pytest.mark.parametrize("sql", [
+    "select path from duckdb_databases()", "select * from duckdb_settings()", "select current_setting('temp_directory')",
+    "select * from \"DuckDB_Temporary_Files\"()", "select getenv('PATH')", "select * from pragma_platform()", "select * from duckdb_coordinate_systems()",
+    "select CURRENT_SETTING ('home_directory')", "select * from \"pragma_database_size\"()",
+])
+def test_introspection_denied(ro, sql):
+    with pytest.raises(Rejected):
+        execsql.run(ro, sql, engine="duckdb")

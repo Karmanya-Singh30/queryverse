@@ -4,10 +4,12 @@ Walls: (1) enable_external_access=false + lock_configuration (no file/URL/extens
 (2) statement allowlist (one SELECT/WITH), (3) memory_limit + threads, (4) wall-clock interrupt, (5) read-only open.
 duckdb is imported lazily so a SQLite-only install works.
 """
-import contextlib, shutil, threading
+import contextlib, re, shutil, threading
 from .engine import Engine, Rejected
 
-MEMORY_LIMIT, THREADS = "512MB", 2
+MEMORY_LIMIT, THREADS, TEMP_LIMIT = "512MB", 2, "1GB"
+# catalog/introspection names that expose host paths, env or the user name (found by sweeping duckdb_functions(); getenv is absent in 2.0.1 but kept)
+_DENY = re.compile(r"\b(duckdb_\w*|pragma_\w*|current_setting|getenv|getvariable)\b")
 
 
 def _duckdb():
@@ -34,8 +36,8 @@ class DuckDbEngine(Engine):
         duckdb = _duckdb()
         con = duckdb.connect(str(path), read_only=read_only, config={
             "enable_external_access": False, "autoinstall_known_extensions": False, "autoload_known_extensions": False,
-            "memory_limit": MEMORY_LIMIT, "threads": THREADS})
-        con.execute("set lock_configuration=true")  # after this the user can't flip any setting back
+            "memory_limit": MEMORY_LIMIT, "threads": THREADS, "max_temp_directory_size": TEMP_LIMIT,
+            "lock_configuration": True})  # in the config (not a SET) so a second connect to an already-open instance still works
         return con
 
     def open_ro(self, path):
@@ -55,6 +57,9 @@ class DuckDbEngine(Engine):
             raise Rejected("exactly one statement is allowed")
         if stmts[0].type != duckdb.StatementType.SELECT:  # also rejects ATTACH/COPY/PRAGMA/SET/CALL/INSTALL/LOAD/DDL/DML/EXPORT
             raise Rejected(f"only SELECT/WITH is allowed, got {stmts[0].type.name}")
+        # shortcut: text scan (also hits string literals), quotes stripped so "duckdb_settings"() is caught; upgrade to json_serialize_sql if false positives appear
+        if _DENY.search(sql.lower().replace('"', "")):
+            raise Rejected("catalog/introspection functions are not allowed")
 
     @contextlib.contextmanager
     def guarded(self, con, timeout):
@@ -71,6 +76,12 @@ class DuckDbEngine(Engine):
             raise Rejected(f"timed out after {timeout}s" if fired or isinstance(e, duckdb.InterruptException) else str(e)) from e
         finally:
             timer.cancel()
+            timer.join()  # stop() may be mid-flight
+            if fired:  # consume the interrupt so it can't hit the next query on this connection
+                try:
+                    con.execute("select 1").fetchall()
+                except duckdb.Error:
+                    pass
 
     def explain(self, con, sql, params=(), timeout=5.0, analyze=False) -> list:
         """Raw rows of EXPLAIN (FORMAT json); analyze=True executes the query, so use it on a disposable copy only."""
