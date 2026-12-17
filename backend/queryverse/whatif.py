@@ -90,7 +90,13 @@ def introspect(con, table) -> dict:
         fks[r[0]]["frm"].append(r[2]); fks[r[0]]["to"].append(r[3])
     trig = [r[0] for r in con.execute("select sql from sqlite_master where type='trigger' and tbl_name=? and sql is not null", (table,))]
     views = [(r[0], r[1]) for r in con.execute("select name, sql from sqlite_master where type='view' and sql is not null")]
-    return dict(table=table, sql=row[0] or "", columns=cols, indexes=idx, fks=list(fks.values()), triggers=trig, views=views)
+    vnames = {n.lower() for n, _ in views}
+    other = []
+    for r in con.execute("select name, sql, tbl_name from sqlite_master where type='trigger' and sql is not null and lower(tbl_name)<>lower(?)", (table,)):
+        if r[2].lower() in vnames or re.search(r"(?<!\w)" + re.escape(table) + r"(?!\w)", r[1], re.I):
+            other.append((r[0], r[1]))  # INSTEAD OF triggers die with their view; others block the RENAME
+    names = {r[0].lower() for r in con.execute("select name from sqlite_master")}
+    return dict(table=table, sql=row[0] or "", columns=cols, indexes=idx, fks=list(fks.values()), triggers=trig, views=views, other_triggers=other, names=names)
 
 
 def _cols(spec, schema_cols, key="columns"):
@@ -216,16 +222,17 @@ def statements(spec, schema) -> dict:
         return dict(statements=[f"ALTER TABLE {q(t)} DROP COLUMN {q(spec['column'])}"], count_sql={})
     col = spec["column"]
     new = t + "_whatif_new"
-    while any(new == o for o in [t] + [i["name"] for i in schema["indexes"]]):
+    while new.lower() in schema["names"]:
         new += "_"
     cols = [c["name"] for c in schema["columns"]]
     sel = ", ".join(f"CAST({q(c)} AS {spec['new_type'].upper()})" if kind == "change_type" and c == col else q(c) for c in cols)
     stmts = ["PRAGMA foreign_keys=OFF", "BEGIN"]  # foreign_keys must be set outside a transaction; W2 runs the first before BEGIN
+    stmts += [f"DROP TRIGGER {q(n)}" for n, _ in schema["other_triggers"]]
     stmts += [f"DROP VIEW {q(n)}" for n, _ in schema["views"]]
     stmts += [_create_table(schema, new, spec),
               f"INSERT INTO {q(new)} ({', '.join(q(c) for c in cols)}) SELECT {sel} FROM {q(t)}",
               f"DROP TABLE {q(t)}", f"ALTER TABLE {q(new)} RENAME TO {q(t)}"]
-    stmts += [i["sql"] for i in schema["indexes"] if i["sql"]] + schema["triggers"] + [v for _, v in schema["views"]]
+    stmts += [i["sql"] for i in schema["indexes"] if i["sql"]] + schema["triggers"] + [v for _, v in schema["views"]] + [v for _, v in schema["other_triggers"]]
     stmts += ["PRAGMA foreign_key_check", "COMMIT", "PRAGMA foreign_keys=ON"]
     cnt = {}
     c = q(col)
