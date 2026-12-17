@@ -77,6 +77,30 @@ def _copy(src: sqlite3.Connection, dst_path: str):
         dst.close()
 
 
+def apply_ddl(path: str, ddl: str, timeout: float) -> None:
+    """Build the (already validated) CREATE INDEX on a disposable writable copy, with growth, length and time bounds."""
+    w = sqlite3.connect(path)
+    try:
+        w.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1_000_000)  # zeroblob()/printf() index expressions error out instead of filling the disk
+        w.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
+        w.execute("pragma trusted_schema=off")
+        psz = w.execute("pragma page_size").fetchone()[0]
+        w.execute(f"pragma max_page_count={w.execute('pragma page_count').fetchone()[0] + MAX_GROWTH // psz}")  # SQLITE_FULL beyond that
+        deadline = time.monotonic() + timeout
+        w.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
+        w.set_authorizer(_ddl_auth([]))
+        try:
+            w.execute(ddl)
+            w.commit()
+        except sqlite3.Error as e:
+            raise Rejected("index build timed out" if "interrupted" in str(e) else f"index build failed: {e}") from e
+        finally:
+            w.set_progress_handler(None, 0)
+            w.set_authorizer(None)
+    finally:
+        w.close()
+
+
 def _multiset(rows) -> Counter:
     '''Type-strict on raw values: blobs compare by content, 1 != 1.0 != '1', 0.0 != -0.0, NaN == NaN.'''
     return Counter(tuple((type(v).__name__, repr(v) if isinstance(v, float) else v) for v in r) for r in rows)
@@ -148,25 +172,7 @@ def experiment(base: sqlite3.Connection, sql: str, ddl: str, timeout=5.0, max_ro
         plan_before = explain(bc, sql, timeout=timeout)
         res_before = run(bc, sql, timeout, max_rows, raw=True)
 
-        w = sqlite3.connect(ap)
-        cons.append(w)
-        w.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1_000_000)  # zeroblob()/printf() index expressions error out instead of filling the disk
-        w.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
-        w.execute("pragma trusted_schema=off")
-        psz = w.execute("pragma page_size").fetchone()[0]
-        w.execute(f"pragma max_page_count={w.execute('pragma page_count').fetchone()[0] + MAX_GROWTH // psz}")  # SQLITE_FULL beyond that
-        deadline = time.monotonic() + timeout
-        w.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
-        w.set_authorizer(_ddl_auth([]))
-        try:
-            w.execute(ddl)
-            w.commit()
-        except sqlite3.Error as e:
-            raise Rejected("index build timed out" if "interrupted" in str(e) else f"index build failed: {e}") from e
-        finally:
-            w.set_progress_handler(None, 0)
-            w.set_authorizer(None)
-        w.close(); cons.remove(w)
+        apply_ddl(ap, ddl, timeout)
         ac = open_ro(ap)
         cons.append(ac)
         if name.lower() not in _names(ac):

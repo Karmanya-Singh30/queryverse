@@ -1,0 +1,278 @@
+"""Optimisation Arena: run the original query and up to 8 alternatives on ONE disposable copy of the database
+(plus a second copy with one optional candidate index), compare results, diff plans, benchmark, rank.
+
+Wording rule: a result is only ever "same on this data" (equal result multiset on this snapshot), never "equivalent".
+Truncated, errored, timed-out or nondeterministic candidates are "not comparable" and are never ranked.
+Timing reuses bench.py (alternating warm runs, noisy and min-effect gates); no speedup is claimed without its verdict.
+"""
+import math, os, platform, shutil, sqlite3, sys, tempfile, time
+from collections import Counter
+import sqlglot
+from sqlglot import exp
+from sqlglot.errors import SqlglotError
+from . import bench, experiment, rewrites
+from .execsql import Rejected, check_limits, run, _json_safe
+from .experiment import MAX_DB_BYTES, MAX_DDL, MAX_SQL, _multiset
+from .plan import explain
+from .workspace import open_ro
+
+MAX_CANDIDATES, MAX_LABEL, TOTAL_BUDGET_S = 8, 80, 120.0
+FLOAT_TOL, MAX_FLOAT_TOL, SAMPLE_ROWS, SAMPLE_CHARS = 1e-9, 1e-3, 5, 100
+SAME, SAME_TOL, DIFFERENT, ORDER_DIFFERS, NOT_COMPARABLE = "same_on_this_data", "same_within_float_tolerance", "different", "order_differs", "not_comparable"
+WORDING = {
+    SAME: "Same result on this data (equal result multiset on this snapshot). Not a proof of equivalence on other data.",
+    SAME_TOL: "Same result on this data within a float tolerance (non-float values exactly equal). Not a proof of equivalence.",
+    DIFFERENT: "Different result on this data; this candidate is not a valid replacement here.",
+    ORDER_DIFFERS: "Same rows but a different order, and the original has ORDER BY; ties in the sort key may explain it. Not ranked.",
+    NOT_COMPARABLE: "Not comparable; never ranked.",
+}
+
+
+def _check_candidates(cands) -> list[dict]:
+    if not isinstance(cands, list) or not 1 <= len(cands) <= MAX_CANDIDATES:
+        raise Rejected(f"give 1..{MAX_CANDIDATES} candidates")
+    out = []
+    for i, c in enumerate(cands):
+        c = {"sql": c} if isinstance(c, str) else c
+        if not isinstance(c, dict) or not isinstance(c.get("sql"), str) or not c["sql"].strip() or len(c["sql"]) > MAX_SQL:
+            raise Rejected(f"candidate {i + 1}: sql must be 1..{MAX_SQL} characters")
+        wi, lab = c.get("with_index", False), c.get("label", f"candidate {i + 1}")
+        if not isinstance(wi, bool) or not isinstance(lab, str):
+            raise Rejected(f"candidate {i + 1}: with_index must be a boolean and label a string")
+        out.append({"sql": c["sql"], "label": lab[:MAX_LABEL] or f"candidate {i + 1}", "with_index": wi,
+                    "source": c.get("source") if c.get("source") in ("generated", "user") else "user", "kind": str(c.get("kind", "user"))[:40],
+                    "risks": c.get("risks") if isinstance(c.get("risks"), list) else None})
+    return out
+
+
+def _has_order(sql: str) -> tuple[bool, bool]:
+    """(root ORDER BY present, LIMIT without ORDER BY). Unparsable: assume ordered (the stricter comparison)."""
+    try:
+        t = sqlglot.parse_one(sql, read="sqlite")
+    except SqlglotError:
+        return True, False
+    order = isinstance(t, exp.Select) and bool(t.args.get("order"))
+    return order, isinstance(t, exp.Select) and bool(t.args.get("limit")) and not order
+
+
+def _complexity(sql: str) -> dict:
+    try:
+        t = sqlglot.parse_one(sql, read="sqlite")
+        return {"chars": len(sql), "nodes": sum(1 for _ in t.walk()), "subqueries": len(list(t.find_all(exp.Subquery))),
+                "joins": len(list(t.find_all(exp.Join)))}
+    except SqlglotError:
+        return {"chars": len(sql)}
+
+
+def _flat(nodes) -> list[str]:
+    return [d for n in nodes for d in [n["detail"], *_flat(n["children"])]]
+
+
+def _plan_diff(before, after) -> dict:
+    fb, fa = _flat(before), _flat(after)
+    sc = lambda ns: sum(1 for n in _walk(ns) if n["full_scan"])
+    return {"changed": Counter(fb) != Counter(fa), "removed": list((Counter(fb) - Counter(fa)).elements()),
+            "added": list((Counter(fa) - Counter(fb)).elements()), "full_scans_before": sc(before), "full_scans_after": sc(after)}
+
+
+def _walk(ns):
+    for n in ns:
+        yield n
+        yield from _walk(n["children"])
+
+
+def _rounded(rows, sig=9):
+    """Float values rounded to `sig` significant digits (bucketed, so values straddling a rounding edge can read as different: conservative)."""
+    return Counter(tuple((type(v).__name__, float(f"{v:.{sig}g}") if isinstance(v, float) and math.isfinite(v) else (repr(v) if isinstance(v, float) else v)) for v in r)
+                   for r in rows)
+
+
+def _sample(rows) -> list:
+    return [[_json_safe(v) if not isinstance(v, str) else v[:SAMPLE_CHARS] for v in r] for r in rows[:SAMPLE_ROWS]]
+
+
+def compare(orig: dict, cand: dict, ordered: bool, nondet: list[str], tol=FLOAT_TOL) -> dict:
+    """Explicit rules, in order:
+    1 truncated or nondeterministic on either side -> not comparable
+    2 different column count -> different
+    3 exact type-strict multiset equal: same on this data (if the original has ORDER BY, the row sequence must match too, else order_differs)
+    4 else, if floats are present, multiset after rounding floats to ~9 significant digits equal -> same within float tolerance
+    5 else different (with a bounded sample of the rows that differ)."""
+    if orig["truncated"] or cand["truncated"]:
+        return {"verdict": NOT_COMPARABLE, "reason": "result truncated at max_rows; equality was not checked"}
+    if nondet:
+        return {"verdict": NOT_COMPARABLE, "reason": f"nondeterministic function ({', '.join(nondet)}); results can differ between runs"}
+    if len(orig["columns"]) != len(cand["columns"]):
+        return {"verdict": DIFFERENT, "reason": f"column count differs ({len(orig['columns'])} vs {len(cand['columns'])})"}
+    mo, mc = _multiset(orig["rows"]), _multiset(cand["rows"])
+    if mo == mc:
+        if ordered and [tuple(map(repr, r)) for r in orig["rows"]] != [tuple(map(repr, r)) for r in cand["rows"]]:
+            return {"verdict": ORDER_DIFFERS, "reason": "same multiset, different row order (original has ORDER BY)"}
+        return {"verdict": SAME, "reason": "result multisets are exactly equal" + (" and in the same order" if ordered else "; order not compared (no ORDER BY)")}
+    if any(isinstance(v, float) for r in (*orig["rows"], *cand["rows"]) for v in r) and _rounded(orig["rows"]) == _rounded(cand["rows"]):
+        if ordered and [_rounded([r]) for r in orig["rows"]] != [_rounded([r]) for r in cand["rows"]]:
+            return {"verdict": ORDER_DIFFERS, "reason": "same multiset within float tolerance, different row order (original has ORDER BY)"}
+        return {"verdict": SAME_TOL, "reason": "equal after rounding floats to 9 significant digits", "float_tolerance_used": True, "tolerance": tol}
+    return {"verdict": DIFFERENT, "reason": f"{len(orig['rows'])} rows vs {len(cand['rows'])} rows; multisets differ",
+            "only_in_original": _sample(list((mo - mc).elements())), "only_in_candidate": _sample(list((mc - mo).elements()))}
+
+
+def _time_text(b) -> str:
+    v = (b or {}).get("verdict")
+    if b is None:
+        return "not benchmarked (no runs requested)"
+    if "skipped" in b:
+        return f"not benchmarked: {b['skipped']}"
+    if v == "after_faster":
+        return f"{b['median_ratio_faster_over_slower']}x faster than the original (ratio of warm-run medians; ranges do not overlap)"
+    if v == "before_faster":
+        return f"{b['median_ratio_faster_over_slower']}x SLOWER than the original (ratio of warm-run medians; ranges do not overlap)"
+    return f"no timing claim: {b.get('reason', v)}"
+
+
+def _tradeoffs(c: dict, orig_sql: str, idx_size) -> dict:
+    pd = c.get("plan_diff")
+    plan = "plan not available" if pd is None else (
+        f"plan unchanged; full scans {pd['full_scans_before']} -> {pd['full_scans_after']}" if not pd["changed"] else
+        f"full scans {pd['full_scans_before']} -> {pd['full_scans_after']}; {len(pd['added'])} plan step(s) added, {len(pd['removed'])} removed")
+    so, sc = _complexity(orig_sql), _complexity(c["sql"])
+    cx = f"{sc['chars']} chars vs {so['chars']}" + (f"; {sc['subqueries']} subqueries, {sc['joins']} joins vs {so['subqueries']}, {so['joins']}" if "nodes" in sc and "nodes" in so else "")
+    return {"time": _time_text(c.get("bench")), "plan_change": plan,
+            "storage": f"+{idx_size['index_bytes']} bytes for the candidate index on the copy ({idx_size['size_method']})" if c["with_index"] and idx_size else "no extra storage",
+            "complexity": cx}
+
+
+def _rank(cands: list[dict], timed: bool) -> list[dict]:
+    """Only rankable candidates with a bench verdict of after_faster get a rank; ties within bench.MIN_EFFECT share a rank."""
+    wins = sorted((c for c in cands if c["comparison"]["rankable"] and (c.get("bench") or {}).get("verdict") == "after_faster"),
+                  key=lambda c: -c["bench"]["median_ratio_faster_over_slower"])
+    rank, top = 0, None
+    for c in wins:
+        r = c["bench"]["median_ratio_faster_over_slower"]
+        if top is None or top / r >= bench.MIN_EFFECT:
+            rank, top = rank + 1, r
+        c["rank"] = rank
+        c["rank_reason"] = (f"{_time_text(c['bench'])}; ranked by that ratio against the original (separate benchmarks per candidate; "
+                            f"candidates within {int((bench.MIN_EFFECT - 1) * 100)}% of each other share a rank)")
+    for c in cands:
+        if "rank" in c:
+            continue
+        cmp_ = c["comparison"]
+        c["rank"] = None
+        c["rank_reason"] = (f"not comparable or different: {cmp_['reason']}" if not cmp_["rankable"] else
+                            "not benchmarked: no ranking by time without runs" if not timed else
+                            f"no ranking: {_time_text(c.get('bench'))}")
+    return [{"label": c["label"], "id": c["id"], "rank": c["rank"], "reason": c["rank_reason"]} for c in sorted(cands, key=lambda c: (c["rank"] is None, c["rank"] or 0))]
+
+
+def environment(base) -> dict:
+    return {"python": sys.version.split()[0], "sqlite_version": sqlite3.sqlite_version, "platform": platform.platform(),
+            "cpu_count": os.cpu_count(), "page_size": base.execute("pragma page_size").fetchone()[0]}
+
+
+def arena(base: sqlite3.Connection, sql: str, candidates: list, index_ddl: str | None = None, timeout=5.0, max_rows=10000,
+          runs=None, float_tol=FLOAT_TOL) -> dict:
+    """`base` is the read-only source handle. `runs` None = no benchmark, else 1..50 warm runs per candidate."""
+    timeout, max_rows = check_limits(timeout, max_rows)
+    if runs is not None:
+        bench.check_runs(runs)
+    if isinstance(float_tol, bool) or not isinstance(float_tol, (int, float)) or not math.isfinite(float_tol) or not 0 <= float_tol <= MAX_FLOAT_TOL:
+        raise Rejected(f"float_tol must be a finite number in 0..{MAX_FLOAT_TOL}")
+    if not isinstance(sql, str) or not sql.strip() or len(sql) > MAX_SQL:
+        raise Rejected(f"sql must be 1..{MAX_SQL} characters")
+    if index_ddl is not None and (not isinstance(index_ddl, str) or not index_ddl.strip() or len(index_ddl) > MAX_DDL):
+        raise Rejected(f"index_ddl must be 1..{MAX_DDL} characters")
+    cands = _check_candidates(candidates)
+    if any(c["with_index"] for c in cands) and index_ddl is None:
+        raise Rejected("a candidate asks for the index but no index_ddl was given")
+    pages = base.execute("pragma page_count").fetchone()[0] * base.execute("pragma page_size").fetchone()[0]
+    if pages > MAX_DB_BYTES:
+        raise Rejected("database too large for an arena copy")
+    t_start = time.monotonic()
+    left = lambda: TOTAL_BUDGET_S - (time.monotonic() - t_start)
+    d = tempfile.mkdtemp(prefix="qv-exp-")
+    cons: list[sqlite3.Connection] = []
+    try:
+        pp, ip = os.path.join(d, "plain.db"), os.path.join(d, "indexed.db")
+        experiment._copy(base, pp)
+        pc = open_ro(pp)
+        cons.append(pc)
+        try:
+            res_o = run(pc, sql, timeout, max_rows, raw=True)  # the original must itself pass the allowlist and run
+            plan_o = explain(pc, sql, timeout=timeout)
+        except Rejected as e:
+            raise Rejected(f"the original query failed: {e}") from e
+        idx, ic, idx_size = None, None, None
+        if index_ddl is not None:
+            ddl, renamed = index_ddl, None
+            want = experiment._ddl_name(ddl)
+            if want and want.lower() in experiment._names(pc):
+                renamed, i = want, 1
+                while f"{want}_qvexp{i}".lower() in experiment._names(pc):
+                    i += 1
+                ddl = experiment._rename(ddl, f"{want}_qvexp{i}")
+            name, table = experiment.validate_ddl(pc, ddl)
+            shutil.copyfile(pp, ip)
+            experiment.apply_ddl(ip, ddl, timeout)
+            ic = open_ro(ip)
+            cons.append(ic)
+            if name.lower() not in experiment._names(ic):
+                raise Rejected("index was not created")
+            idx_size = {**experiment._index_bytes(ip, name, experiment._bytes(pp)), "db_bytes_before": experiment._bytes(pp), "db_bytes_after": experiment._bytes(ip)}
+            idx = {"name": name, "table": table, "ddl": ddl, "renamed_from": renamed}
+        ordered, limit_no_order = _has_order(sql)
+        nd_orig = rewrites.nondeterministic(sql)
+        out_c = []
+        for n, c in enumerate(cands):
+            c = {**c, "id": f"c{n + 1}", "plan": None, "plan_diff": None, "error": None, "rows": None, "truncated": None, "bench": None}
+            con = ic if c["with_index"] else pc
+            try:
+                if left() < 1:
+                    raise Rejected("arena time budget exhausted before this candidate ran")
+                t = min(timeout, max(0.05, left()))
+                res = run(con, c["sql"], t, max_rows, raw=True)
+                c["plan"] = explain(con, c["sql"], timeout=t)
+                c["rows"], c["truncated"], c["columns"], c["ms_first_run"] = len(res["rows"]), res["truncated"], res["columns"], res["ms"]
+                c["plan_diff"] = _plan_diff(plan_o, c["plan"])
+                nd = sorted(set(nd_orig) | set(rewrites.nondeterministic(c["sql"])))
+                c["comparison"] = compare(res_o, res, ordered, nd, float_tol)
+            except Rejected as e:
+                c["error"] = str(e)
+                c["comparison"] = {"verdict": NOT_COMPARABLE, "reason": f"candidate failed: {e}"}
+            v = c["comparison"]["verdict"]
+            c["comparison"]["rankable"] = v in (SAME, SAME_TOL)
+            c["comparison"]["statement"] = WORDING[v]
+            if limit_no_order and v != NOT_COMPARABLE:
+                c["comparison"]["note"] = "the original has LIMIT without ORDER BY: which rows it returns is unspecified"
+            if runs is not None:
+                if not c["comparison"]["rankable"]:
+                    c["bench"] = {"skipped": "not rankable (different, truncated, errored or nondeterministic)"}
+                elif left() < 1:
+                    c["bench"] = {"skipped": "arena time budget exhausted"}
+                else:
+                    try:
+                        c["bench"] = bench.bench(pc, con, sql, runs, timeout, max_rows, sql_after=c["sql"], budget=min(bench.MAX_TOTAL_S, left()))
+                    except Rejected as e:
+                        c["bench"] = {"skipped": f"benchmark failed: {e}"}
+            c["tradeoffs"] = _tradeoffs(c, sql, idx_size)
+            out_c.append(c)
+        ranking = _rank(out_c, runs is not None)
+        winner = next((r for r in ranking if r["rank"] == 1), None)
+        return {"original": {"sql": sql, "columns": res_o["columns"], "rows": len(res_o["rows"]), "truncated": res_o["truncated"],
+                             "ordered": ordered, "nondeterministic": nd_orig, "plan": plan_o, "ms_first_run": res_o["ms"]},
+                "candidates": out_c, "index": idx, "size": idx_size, "ranking": ranking,
+                "winner": {"label": winner["label"], "id": winner["id"], "reason": winner["reason"]} if winner else None,
+                "winner_note": None if winner else "no candidate is both comparable (same result on this data) and faster by the benchmark's own gates; no winner is declared",
+                "limits": {"timeout_s": timeout, "max_rows": max_rows, "runs": runs, "float_tolerance": float_tol, "total_budget_s": TOTAL_BUDGET_S,
+                           "max_candidates": MAX_CANDIDATES},
+                "seeds": {"random": None, "note": "no pseudo-random choices are made; benchmark run order alternates deterministically (see bench.order)"},
+                "equivalence_wording": "A candidate is called 'same on this data' only when its result multiset equals the original's on this snapshot; this is empirical, not a proof of equivalence.",
+                "bench_label": bench.LABEL if runs is not None else None, "environment": environment(base), "sqlite_version": sqlite3.sqlite_version,
+                "elapsed_s": round(time.monotonic() - t_start, 2)}
+    finally:
+        for c in cons:
+            try:
+                c.close()
+            except sqlite3.Error:
+                pass
+        shutil.rmtree(d, ignore_errors=True)

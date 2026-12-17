@@ -54,10 +54,12 @@ def _once(con, sql, timeout, max_rows) -> float:
     return dt / 1e6
 
 
-def bench(before: sqlite3.Connection, after: sqlite3.Connection, sql: str, runs: int, timeout=5.0, max_rows=10000) -> dict:
+def bench(before: sqlite3.Connection, after: sqlite3.Connection, sql: str, runs: int, timeout=5.0, max_rows=10000,
+          sql_after: str | None = None, budget: float = MAX_TOTAL_S) -> dict:
+    """`sql_after` (default: same SQL) lets the Arena time a rewrite on the `after` side; `budget` can only shorten MAX_TOTAL_S."""
     runs = check_runs(runs)
     timeout, max_rows = check_limits(timeout, max_rows)
-    t_end = time.monotonic() + MAX_TOTAL_S
+    t_end = time.monotonic() + min(MAX_TOTAL_S, max(0.1, budget))
     sides, order, ms = {"before": before, "after": after}, [], {"before": [], "after": []}
     stopped = None
     for i in range(WARMUP + runs):
@@ -68,7 +70,7 @@ def bench(before: sqlite3.Connection, after: sqlite3.Connection, sql: str, runs:
         for name in (("before", "after") if i % 2 == 0 else ("after", "before")):  # alternate pair order: cancels first-vs-second bias
             clamped = t_end - time.monotonic() < timeout
             try:
-                t = _once(sides[name], sql, max(0.05, min(timeout, t_end - time.monotonic())), max_rows)
+                t = _once(sides[name], sql if name == "before" or sql_after is None else sql_after, max(0.05, min(timeout, t_end - time.monotonic())), max_rows)
             except Rejected:
                 if not clamped:
                     raise  # the caller's own timeout, row cap or statement error
