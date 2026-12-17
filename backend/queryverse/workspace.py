@@ -57,5 +57,8 @@ class Workspace:
         shutil.copyfile(base, dst)
         return eid, dst
 
+    def delete(self, id_: str) -> None:
+        shutil.rmtree(self.base_path(id_).parent)  # base_path validates id; history/ lives inside this dir
+
     def list(self) -> list[str]:
         return sorted(p.parent.name for p in self.root.glob("*/base.db"))

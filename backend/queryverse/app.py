@@ -1,7 +1,7 @@
-import os, tempfile
+import gc, os, tempfile
 from fastapi import FastAPI, HTTPException, UploadFile
 from pydantic import BaseModel, Field, StrictInt
-from . import candidates, diagnose, execsql, experiment, ingest, plan
+from . import candidates, diagnose, execsql, experiment, history, ingest, plan
 from .workspace import Workspace
 
 MAX_UPLOAD = 200 << 20
@@ -94,9 +94,59 @@ def get_candidates(id_: str, q: Q):
         raise HTTPException(400, str(e))
 
 
+def _hist(id_, fn, *a):
+    try:
+        d = ws.base_path(id_).parent  # 404 on unknown db
+    except KeyError:
+        raise HTTPException(404, "unknown database")
+    try:
+        return fn(d, *a)
+    except history.BadId as e:
+        raise HTTPException(400, str(e))
+
+
 @app.post("/api/dbs/{id_}/experiment")
 def run_experiment(id_: str, e: Exp):
+    con = _con(id_)
     try:
-        return experiment.experiment(_con(id_), e.sql, e.ddl, e.timeout, e.max_rows, e.runs)
+        out = experiment.experiment(con, e.sql, e.ddl, e.timeout, e.max_rows, e.runs)
     except execsql.Rejected as ex:
         raise HTTPException(400, str(ex))
+    finally:
+        con.close()  # an open handle would block deleting the db on Windows
+    s = history.save(ws.base_path(id_).parent, id_, e.sql, out)
+    return {**out, **{("saved" if k == "saved" else "experiment_id" if k == "id" else "save_error"): v for k, v in s.items()}}
+
+
+@app.get("/api/dbs/{id_}/experiments")
+def list_experiments(id_: str, limit: str = "50", offset: str = "0"):
+    # raw strings: only plain digits pass, so NaN/inf/negative/2.5/true all become 400
+    n = [int(v) if v.isascii() and v.isdigit() and len(v) <= 9 else None for v in (limit, offset)]
+    return _hist(id_, history.list_, *n)
+
+
+@app.get("/api/dbs/{id_}/experiments/{exp_id}")
+def get_experiment(id_: str, exp_id: str):
+    rec = _hist(id_, history.get, exp_id)
+    if rec is None:
+        raise HTTPException(404, "unknown experiment")
+    return rec
+
+
+@app.delete("/api/dbs/{id_}/experiments/{exp_id}")
+def delete_experiment(id_: str, exp_id: str):
+    if not _hist(id_, history.delete, exp_id):
+        raise HTTPException(404, "unknown experiment")
+    return {"deleted": exp_id}
+
+
+@app.delete("/api/dbs/{id_}")
+def delete_db(id_: str):  # removes base.db and its history with it
+    try:
+        gc.collect()  # other endpoints leave handles for GC; Windows can't delete an open file
+        ws.delete(id_)
+    except KeyError:
+        raise HTTPException(404, "unknown database")
+    except OSError as e:
+        raise HTTPException(409, f"database is in use: {e.strerror}")
+    return {"deleted": id_}
