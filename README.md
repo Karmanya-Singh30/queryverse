@@ -1,8 +1,8 @@
 # QUERYVERSE
 
-Local-first SQLite query optimisation lab. Import a SQLite file or CSV, run read-only queries, read the query plan, get index suggestions, and test an index on a disposable copy before you touch anything. Everything runs on your machine.
+Local-first SQL query optimisation lab for SQLite, with DuckDB as an optional second engine. Import a SQLite file or CSV (or a `.duckdb` file, Parquet or CSV into DuckDB), run read-only queries, read the query plan, get index suggestions, and test an index on a disposable copy before you touch anything. Everything runs on your machine.
 
-**Status: Phase 3.** Done: import, schema browser, safe SELECT execution, plan tree, plan diagnostics, index candidates, index experiments on copies, warm-run benchmark, experiment history, and the Optimisation Arena (rewrite suggestions, ranked comparison of candidates on copies, history, HTML/JSON reports). Not yet: multi-database comparison. See [docs/LIMITS.md](docs/LIMITS.md) for what the results do and do not mean.
+**Status: Phase 4.** Added: DuckDB as an optional engine (see [DuckDB](#duckdb-optional)).  Phase 3 delivered: Done: import, schema browser, safe SELECT execution, plan tree, plan diagnostics, index candidates, index experiments on copies, warm-run benchmark, experiment history, and the Optimisation Arena (rewrite suggestions, ranked comparison of candidates on copies, history, HTML/JSON reports). Not yet: multi-database comparison. See [docs/LIMITS.md](docs/LIMITS.md) for what the results do and do not mean.
 
 ## What it does
 
@@ -64,7 +64,31 @@ cd frontend; npm ci; npm run dev
 
 Open http://localhost:5173. `python samples/make_samples.py <dir>` writes `shop.db` (an unindexed join to optimise) and `weather.csv`. Set `QV_WORKSPACE` to move the workspace folder.
 
-Tests: `python -m pytest -q` from the repo root (241 tests). CI (`.github/workflows/ci.yml`) runs the same plus `npm run build`.
+Tests: `python -m pytest -q` from the repo root (335 tests with DuckDB installed; the DuckDB tests skip without it). CI (`.github/workflows/ci.yml`) has a `backend` job without DuckDB, a separate `duckdb` job with it, and a `frontend` build.
+
+## DuckDB (optional)
+
+DuckDB is an optional dependency, so the SQLite install works without it:
+
+```powershell
+.venv/Scripts/pip install -r backend/requirements-duckdb.txt
+```
+
+Then pick "DuckDB" as the engine for new imports and import a `.duckdb` file, a Parquet file or a CSV. The engine is stored per workspace and shown as a badge; the UI hides what an engine cannot do.
+
+| | SQLite | DuckDB |
+|---|---|---|
+| Plan | `EXPLAIN QUERY PLAN` text | `EXPLAIN` JSON tree with estimated rows; **Analyze** adds actual rows, rows scanned and time per operator, run on a disposable copy |
+| Diagnostics | full scans, temp b-trees, index candidates | filtered scan, estimate vs actual gap, hash build on the larger side, sort without LIMIT, cross product |
+| Index experiments, index candidates | yes | no (refused, not simulated) |
+| Arena | rewrites and index variants | rewrites only |
+| Benchmark | inside Experiments and Arena | own tab; warm runs, median/min/max/spread and thread count |
+
+DuckDB databases are opened through a sandbox: external file access off, extension install/load off, one SELECT or WITH statement only, a memory limit, a timeout through `interrupt`, and row and byte caps. The sandbox was tested against `ATTACH`, `COPY`, `read_csv`/`read_parquet` on arbitrary paths and `INSTALL`/`LOAD`. Import itself runs in a short-lived connection that reads only the uploaded file.
+
+Measured once, one machine (2M rows, 2 DuckDB threads, DuckDB 2.0.1; data in `tests/fixtures/duckdb/d5_measured.json`): a benchmark of one query gave median 16.5 ms (min 8.5, max 19.1, 10 runs) and was flagged noisy, so it supports no speedup claim. In the Arena, `IN` to `EXISTS` returned the same result on this data and was slower (original 18.0 ms, rewrite 68.0 ms median; unranked); `IN` to `JOIN` was noisy and no claim is made. Warm runs only.
+
+Browser check of the UI at 375, 768 and 1280 px: `docs/screenshots/d6-*.png`. Limits: [docs/LIMITS.md](docs/LIMITS.md).
 
 ## Safety model
 
@@ -118,5 +142,5 @@ Phase 2 UI at 1280 and 375 px, light and dark, in `docs/screenshots/`: Diagnosti
 ## Known limits
 
 - The plan is `EXPLAIN QUERY PLAN` text only. SQLite gives no per-operator row counts or costs, so the UI shows none.
-- SQLite only. No authentication; bind to localhost. More in [docs/LIMITS.md](docs/LIMITS.md): equivalence is empirical, benchmarks are warm-run, thresholds are untuned.
+- SQLite and (optionally) DuckDB. No authentication; bind to localhost. More in [docs/LIMITS.md](docs/LIMITS.md): equivalence is empirical, benchmarks are warm-run, thresholds are untuned.
 - A query that spends a very long time inside one SQLite call cannot be interrupted before it returns; the 10 MB value limit covers the common cases (`zeroblob`, `printf`, `replace`), not every possible one.

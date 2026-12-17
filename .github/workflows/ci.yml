@@ -13,6 +13,16 @@ jobs:
           python-version: "3.12"
       - run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
       - run: python -m pytest -q
+  duckdb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt -r backend/requirements-duckdb.txt
+      - run: python -m pytest -q
+      - run: python -c "import duckdb; assert duckdb.__version__ == '2.0.1'"
   frontend:
     runs-on: ubuntu-latest
     defaults:

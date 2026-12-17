@@ -46,3 +46,14 @@ Bounds: one wall-clock budget (120 s) covers copies, index build, size scan, exp
 - Benchmark (`POST /benchmark`) and the Arena run on a disposable copy, through the DuckDB sandbox and timeout. One discarded warm-up, then N timed warm runs; median/min/max, stdev and spread/median are reported with the thread count. DuckDB is multi-threaded, so run-to-run variance is expected; a speedup is claimed only under the same noise gates as SQLite.
 - The DuckDB Arena is rewrite-only: index candidates and `index_ddl` are refused ("not supported on duckdb"), never simulated. Results are "same on this data", never "equivalent". Plan diffs are not produced on DuckDB (the plan is available via `/plan`).
 - Measured numbers: `tests/fixtures/duckdb/d5_measured.json` (one machine, one run; reproduce with `d5_measure.py`).
+
+## DuckDB limits (Phase 4)
+- Optional dependency (`backend/requirements-duckdb.txt`, DuckDB 2.0.1). Without it the DuckDB engine is not offered and SQLite is unaffected.
+- Measured on one machine, once (16-CPU Windows box, 2 DuckDB threads). The numbers in the README are a record of one run, not a benchmark suite. Warm runs only; no cold-cache numbers.
+- Benchmark results are not saved to history, and the DuckDB Arena has no plan diff.
+- Sandbox: read-only single SELECT/WITH, external access and extension loading off, 512 MB memory, 2 threads, 1 GB temp cap, timeout by `interrupt`, row and byte caps (nested values counted). The introspection denylist (`duckdb_*`, `pragma_*`, `current_setting`, `getenv`, `getvariable`) is a text scan, so a string literal containing one of those names is also rejected.
+- Parquet and CSV import has a row cap; a small compressed file can still expand to a lot of rows within that cap.
+- Diagnostics thresholds (10k rows for a "large" scan or sort, 10x for an estimate gap) are the author's choices, not tuned. "Filtered scan reads many rows" fires on scan size, not selectivity: it also fired where the filter kept 90% of rows.
+- The D3 sandbox review had six minor findings (M1-M6) that were not fixed, and the review did not get a second pass after the fixes. Findings are in the local `.ceo/review-D3.md`, which is not in the repo.
+- Index experiments and index candidates are refused on DuckDB.
+
