@@ -46,6 +46,26 @@ class Workspace:
             s.close()
         return id_
 
+    def add_duckdb(self, src) -> str:
+        """Header check, then a read-only sandboxed open; stored as base.db, the upload itself is never written."""
+        eng = get_engine("duckdb")
+        with open(src, "rb") as f:
+            if f.read(12)[8:12] != b"DUCK":
+                raise ValueError("not a DuckDB database file")
+        id_, d = self._new()
+        s = None
+        try:
+            s = eng.open_ro(src)
+            s.execute("select count(*) from duckdb_tables()")
+            eng.copy(s, d / "base.db")
+            self.set_meta(d, "duckdb")
+        except Exception:
+            shutil.rmtree(d, ignore_errors=True)
+            raise
+        finally:
+            if s: s.close()
+        return id_
+
     def base_path(self, id_: str) -> Path:
         if not isinstance(id_, str) or not re.fullmatch(r"[0-9a-f]{8}", id_):  # ids are uuid4().hex[:8]; no path syntax ever reaches the filesystem
             raise KeyError(id_)

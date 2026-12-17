@@ -1,5 +1,5 @@
 import gc, os, tempfile, threading
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import FastAPI, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field, StrictInt
 from fastapi.responses import Response
 from . import arena, candidates, diagnose, execsql, experiment, history, ingest, plan, report, rewrites
@@ -62,7 +62,7 @@ def dbs():
 
 
 @app.post("/api/dbs")
-async def upload(file: UploadFile):  # uploaded copy is a temp file, deleted after import
+async def upload(file: UploadFile, engine: str = Form("sqlite")):  # uploaded copy is a temp file, deleted after import
     name = (file.filename or "").lower()
     with tempfile.TemporaryDirectory() as t:
         p = os.path.join(t, "upload")
@@ -74,7 +74,15 @@ async def upload(file: UploadFile):  # uploaded copy is a temp file, deleted aft
                     raise HTTPException(413, f"upload exceeds {MAX_UPLOAD >> 20} MB")
                 f.write(chunk)
         try:
-            return {"id": ingest.add_csv(ws, p, "data") if name.endswith(".csv") else ws.add_sqlite(p)}
+            if engine not in ("sqlite", "duckdb"):
+                raise HTTPException(400, f"unknown engine: {engine!r}")
+            if name.endswith(".duckdb"):
+                return {"id": ws.add_duckdb(p)}
+            if name.endswith(".parquet"):
+                return {"id": ingest.add_parquet(ws, p, "data")}
+            return {"id": ingest.add_csv(ws, p, "data", engine) if name.endswith(".csv") else ws.add_sqlite(p)}
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(400, f"import failed: {e}")
 
@@ -82,7 +90,7 @@ async def upload(file: UploadFile):  # uploaded copy is a temp file, deleted aft
 @app.get("/api/dbs/{id_}/schema")
 def get_schema(id_: str):
     _eng(id_, "schema")
-    return ingest.schema(_con(id_))
+    return ingest.schema(_con(id_), _eng(id_))
 
 
 @app.post("/api/dbs/{id_}/query")
