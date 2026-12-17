@@ -1,7 +1,8 @@
 import gc, os, tempfile
 from fastapi import FastAPI, HTTPException, UploadFile
 from pydantic import BaseModel, Field, StrictInt
-from . import candidates, diagnose, execsql, experiment, history, ingest, plan
+from fastapi.responses import Response
+from . import arena, candidates, diagnose, execsql, experiment, history, ingest, plan, report, rewrites
 from .workspace import Workspace
 
 MAX_UPLOAD = 200 << 20
@@ -21,6 +22,15 @@ class Exp(Q):
     sql: str = Field(max_length=experiment.MAX_SQL)
     runs: StrictInt | None = None  # opt-in benchmark; bounds checked in bench.check_runs
     ddl: str = Field(max_length=experiment.MAX_DDL)  # one CREATE INDEX, from /candidates or user-supplied; validated in experiment.validate_ddl
+
+
+class Arena(Q):
+    max_rows: int = 10000
+    sql: str = Field(max_length=experiment.MAX_SQL)
+    candidates: list[str | dict] = Field(max_length=arena.MAX_CANDIDATES)
+    index_ddl: str | None = Field(None, max_length=experiment.MAX_DDL)
+    runs: StrictInt | None = None
+    float_tol: float = arena.FLOAT_TOL
 
 
 def _con(id_):
@@ -95,13 +105,13 @@ def get_candidates(id_: str, q: Q):
         raise HTTPException(400, str(e))
 
 
-def _hist(id_, fn, *a):
+def _hist(id_, fn, *a, sub=None, **kw):
     try:
         d = ws.base_path(id_).parent  # 404 on unknown db
     except KeyError:
         raise HTTPException(404, "unknown database")
     try:
-        return fn(d, *a)
+        return fn(d / sub if sub else d, *a, **kw)
     except history.BadId as e:
         raise HTTPException(400, str(e))
 
@@ -139,6 +149,69 @@ def delete_experiment(id_: str, exp_id: str):
     if not _hist(id_, history.delete, exp_id):
         raise HTTPException(404, "unknown experiment")
     return {"deleted": exp_id}
+
+
+@app.post("/api/dbs/{id_}/rewrites")
+def get_rewrites(id_: str, q: Q):
+    try:
+        return rewrites.generate(q.sql, _con(id_))
+    except execsql.Rejected as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/dbs/{id_}/arena")
+def run_arena(id_: str, a: Arena):
+    con = _con(id_)
+    try:
+        out = arena.arena(con, a.sql, a.candidates, a.index_ddl, a.timeout, a.max_rows, a.runs, a.float_tol)
+    except execsql.Rejected as ex:
+        raise HTTPException(400, str(ex))
+    finally:
+        con.close()
+    s = history.save(ws.base_path(id_).parent / "arena", id_, a.sql, out)  # arena/history/, removed with the db
+    return {**out, **{("saved" if k == "saved" else "arena_id" if k == "id" else "save_error"): v for k, v in s.items()}}
+
+
+def _arena_summary(r):
+    cs = r.get("candidates") or []
+    return {"id": r.get("id"), "ts": r.get("ts"), "sql": r.get("sql"), "candidates": len(cs),
+            "same_on_this_data": sum(c["comparison"]["rankable"] for c in cs), "winner": (r.get("winner") or {}).get("label"),
+            "runs": (r.get("limits") or {}).get("runs")}
+
+
+@app.get("/api/dbs/{id_}/arena")
+def list_arena(id_: str, limit: str = "50", offset: str = "0"):
+    n = [int(v) if v.isascii() and v.isdigit() and len(v) <= 9 else None for v in (limit, offset)]
+    return _hist(id_, history.list_, *n, sub="arena", summary=_arena_summary)
+
+
+def _arena_rec(id_, run_id):
+    rec = _hist(id_, history.get, run_id, sub="arena")
+    if rec is None:
+        raise HTTPException(404, "unknown arena run")
+    return rec
+
+
+@app.get("/api/dbs/{id_}/arena/{run_id}")
+def get_arena(id_: str, run_id: str):
+    return _arena_rec(id_, run_id)
+
+
+@app.get("/api/dbs/{id_}/arena/{run_id}/report")
+def arena_report(id_: str, run_id: str, format: str = "html"):
+    if format not in ("html", "json"):
+        raise HTTPException(400, "format must be html or json")
+    rec = _arena_rec(id_, run_id)
+    body, mt = (report.html(rec), "text/html") if format == "html" else (report.json_(rec), "application/json")
+    return Response(body, media_type=mt, headers={"Content-Disposition": f'attachment; filename="queryverse-arena-{run_id}.{format}"',
+                                                  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"})
+
+
+@app.delete("/api/dbs/{id_}/arena/{run_id}")
+def delete_arena(id_: str, run_id: str):
+    if not _hist(id_, history.delete, run_id, sub="arena"):
+        raise HTTPException(404, "unknown arena run")
+    return {"deleted": run_id}
 
 
 @app.delete("/api/dbs/{id_}")

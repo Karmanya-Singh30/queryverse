@@ -49,7 +49,7 @@ def save(db_dir: Path, db_id: str, sql: str, result: dict) -> dict:
         if len(data) > MAX_RECORD_BYTES:
             return {"saved": False, "reason": f"record exceeds {MAX_RECORD_BYTES} bytes"}
         d = _dir(db_dir)
-        d.mkdir(exist_ok=True)
+        d.mkdir(parents=True, exist_ok=True)
         final = d / f"{time.time_ns():019d}_{exp_id}.json"
         tmp = d / f"{exp_id}.tmp"  # not *.json, so listings never see a partial file
         with open(tmp, "wb") as f:
@@ -76,13 +76,13 @@ def _summary(rec: dict) -> dict:
             "bench_verdict": b.get("verdict") if isinstance(b, dict) else None}
 
 
-def list_(db_dir: Path, limit=50, offset=0) -> dict:
+def list_(db_dir: Path, limit=50, offset=0, summary=None) -> dict:
     limit, offset = check_page(limit, offset)
     files = _files(db_dir)[::-1]  # newest first
     out = []
     for p in files[offset:offset + limit]:
         try:
-            out.append(_summary(json.loads(p.read_text())))
+            out.append((summary or _summary)(json.loads(p.read_text())))
         except (OSError, ValueError):
             continue  # unreadable record: skip rather than fail the listing
     return {"total": len(files), "limit": limit, "offset": offset, "items": out}
