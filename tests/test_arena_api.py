@@ -11,11 +11,10 @@ BODY = {"sql": SQL, "candidates": [SQL, {"sql": "select id from orders", "label"
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(tmp_path, monkeypatch, shop):
     monkeypatch.setattr(appmod, "ws", appmod.Workspace(tmp_path / "w"))
     c = TestClient(appmod.app)
-    src = Path(__file__).parent.parent / "samples" / "shop.db"
-    with open(src, "rb") as f:
+    with open(shop, "rb") as f:
         r = c.post("/api/dbs", files={"file": ("shop.db", f)})
     return c, r.json()["id"]
 
