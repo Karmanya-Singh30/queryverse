@@ -104,3 +104,12 @@ def test_ok_or_rejected_never_mutates(con, sql):
         pass
     assert con.execute("select count(*) from orders").fetchone()[0] == 50000
     assert not con.execute("select 1 from sqlite_temp_master").fetchall()
+
+
+def test_upload_over_cap_413(client, monkeypatch):
+    from queryverse import app as a
+    c, _ = client
+    monkeypatch.setattr(a, "MAX_UPLOAD", 1024)
+    r = c.post("/api/dbs", files={"file": ("big.db", b"x" * 4096)})
+    assert r.status_code == 413
+    assert len(a.ws.list()) == 1  # nothing half-imported
