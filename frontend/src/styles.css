@@ -19,7 +19,7 @@ aside { background: var(--panel); border-right: 1px solid var(--line); overflow:
 aside header { padding: 12px 12px 4px; }
 h1 { font-size: 13px; letter-spacing: .06em; margin: 0; font-weight: 700; }
 .side-controls { display: grid; gap: 8px; padding: 8px 12px 12px; border-bottom: 1px solid var(--line); }
-main { display: grid; grid-template-rows: auto 1fr; min-width: 0; min-height: 0; }
+main { display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; }
 
 label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
 select, input[type=number], textarea, button { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
@@ -52,7 +52,7 @@ textarea { font-family: var(--mono); font-size: 13px; min-height: 120px; max-hei
 .err { color: var(--err); margin: 0; white-space: pre-wrap; }
 .empty { color: var(--muted); padding: 12px; margin: 0; max-width: 60ch; }
 
-.out { display: grid; grid-template-rows: auto 1fr; min-height: 0; }
+.out { display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); min-height: 0; }
 [role=tablist] { display: flex; gap: 0; border-bottom: 1px solid var(--line); padding: 0 12px; }
 [role=tab] { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 12px; color: var(--muted); }
 [role=tab][aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
@@ -76,7 +76,7 @@ th.num, td.num { text-align: right; }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2s; } button, summary::before { transition: none; } }
 
 @media (max-width: 720px) {
-  .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; min-height: 100%; }
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; height: auto; min-height: 100%; }
   aside { max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--line); }
   .out { min-height: 50vh; }
   button, select, input[type=number], summary, [role=tab] { min-height: 40px; }
@@ -88,6 +88,7 @@ h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
 h3 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 0 0 4px; }
 .rows { list-style: none; margin: 0; padding: 0; }
 .rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.hist > li > :is(a, .confirm, button:not(.link)) { flex: none; }
 .rows code, .verdict code, .sqlline code { font-family: var(--mono); font-size: 12px; }
 .cand { align-items: start; }
 .cand pre { flex: 1 1 100%; margin: 0; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
