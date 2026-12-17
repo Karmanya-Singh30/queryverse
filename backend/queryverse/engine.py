@@ -168,11 +168,15 @@ class SqliteEngine(Engine):
             con.close()
 
 
-_ENGINES = {"sqlite": SqliteEngine()}
+from .engine_duckdb import DuckDbEngine, _duckdb  # noqa: E402  (module imports duckdb lazily)
+
+_ENGINES = {"sqlite": SqliteEngine(), "duckdb": DuckDbEngine()}
 
 
 def get_engine(name=None) -> Engine:
     name = name or DEFAULT
+    if name == "duckdb":
+        _duckdb()  # clear 'duckdb not installed' Rejected
     try:
         return _ENGINES[name]
     except (KeyError, TypeError):

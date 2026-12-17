@@ -1,0 +1,91 @@
+"""DuckDB engine: same contract as SqliteEngine, hostile-input sandbox instead of an authorizer.
+
+Walls: (1) enable_external_access=false + lock_configuration (no file/URL/extension access, user can't re-enable),
+(2) statement allowlist (one SELECT/WITH), (3) memory_limit + threads, (4) wall-clock interrupt, (5) read-only open.
+duckdb is imported lazily so a SQLite-only install works.
+"""
+import contextlib, shutil, threading
+from .engine import Engine, Rejected
+
+MEMORY_LIMIT, THREADS = "512MB", 2
+
+
+def _duckdb():
+    try:
+        import duckdb
+    except ImportError:
+        raise Rejected("duckdb not installed (pip install duckdb)") from None
+    return duckdb
+
+
+class DuckDbEngine(Engine):
+    name = "duckdb"
+    capabilities = {"indexes": False, "explain_analyze": True, "index_experiments": False, "candidates": False, "rewrites": False, "schema": True}
+
+    @property
+    def Error(self):  # lazy: resolved only when duckdb is installed
+        return _duckdb().Error
+
+    @property
+    def version(self) -> str:
+        return _duckdb().__version__
+
+    def _connect(self, path, read_only):
+        duckdb = _duckdb()
+        con = duckdb.connect(str(path), read_only=read_only, config={
+            "enable_external_access": False, "autoinstall_known_extensions": False, "autoload_known_extensions": False,
+            "memory_limit": MEMORY_LIMIT, "threads": THREADS})
+        con.execute("set lock_configuration=true")  # after this the user can't flip any setting back
+        return con
+
+    def open_ro(self, path):
+        return self._connect(path, True)
+
+    def create(self, path):
+        """Writable connection to a new database file (ingest); same sandbox, trusted caller only."""
+        return self._connect(path, False)
+
+    def check_sql(self, sql: str) -> None:
+        duckdb = _duckdb()
+        try:
+            stmts = duckdb.extract_statements(sql)
+        except duckdb.Error as e:
+            raise Rejected(str(e)) from e
+        if len(stmts) != 1:
+            raise Rejected("exactly one statement is allowed")
+        if stmts[0].type != duckdb.StatementType.SELECT:  # also rejects ATTACH/COPY/PRAGMA/SET/CALL/INSTALL/LOAD/DDL/DML/EXPORT
+            raise Rejected(f"only SELECT/WITH is allowed, got {stmts[0].type.name}")
+
+    @contextlib.contextmanager
+    def guarded(self, con, timeout):
+        duckdb = _duckdb()
+        fired = []
+        def stop():
+            fired.append(1)
+            con.interrupt()
+        timer = threading.Timer(timeout, stop)
+        timer.start()
+        try:
+            yield
+        except duckdb.Error as e:
+            raise Rejected(f"timed out after {timeout}s" if fired or isinstance(e, duckdb.InterruptException) else str(e)) from e
+        finally:
+            timer.cancel()
+
+    def explain(self, con, sql, params=(), timeout=5.0, analyze=False) -> list:
+        """Raw rows of EXPLAIN (FORMAT json); analyze=True executes the query, so use it on a disposable copy only."""
+        self.check_sql(sql)
+        with self.guarded(con, timeout):
+            q = f"EXPLAIN (ANALYZE, FORMAT json) {sql}" if analyze else f"EXPLAIN (FORMAT json) {sql}"
+            return con.execute(q, params).fetchall()
+
+    def copy(self, src, dst_path) -> None:
+        path = src.execute("select path from duckdb_databases() where database_name=current_database()").fetchone()[0]
+        shutil.copyfile(path, dst_path)  # file copy; source stays read-only
+
+    def db_bytes(self, con) -> int:
+        return con.execute("select block_size*total_blocks from pragma_database_size()").fetchone()[0]
+
+    def names(self, con) -> set:
+        return {r[0].lower() for r in con.execute("select table_name from duckdb_tables() union all select view_name from duckdb_views() where not internal").fetchall()}
+
