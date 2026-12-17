@@ -4,7 +4,7 @@ Walls: (1) enable_external_access=false + lock_configuration (no file/URL/extens
 (2) statement allowlist (one SELECT/WITH), (3) memory_limit + threads, (4) wall-clock interrupt, (5) read-only open.
 duckdb is imported lazily so a SQLite-only install works.
 """
-import contextlib, re, shutil, threading
+import contextlib, os, re, shutil, threading
 from .engine import Engine, Rejected
 
 MEMORY_LIMIT, THREADS, TEMP_LIMIT = "512MB", 2, "1GB"
@@ -37,7 +37,7 @@ class DuckDbEngine(Engine):
         con = duckdb.connect(str(path), read_only=read_only, config={
             "enable_external_access": False, "autoinstall_known_extensions": False, "autoload_known_extensions": False,
             "memory_limit": MEMORY_LIMIT, "threads": THREADS, "max_temp_directory_size": TEMP_LIMIT,
-            "lock_configuration": True})  # in the config (not a SET) so a second connect to an already-open instance still works
+            "python_enable_replacements": False, "lock_configuration": True})  # in the config (not a SET) so a second connect to an already-open instance still works
         return con
 
     def open_ro(self, path):
@@ -73,7 +73,7 @@ class DuckDbEngine(Engine):
         try:
             yield
         except duckdb.Error as e:
-            raise Rejected(f"timed out after {timeout}s" if fired or isinstance(e, duckdb.InterruptException) else str(e)) from e
+            raise Rejected(f"timed out after {timeout}s" if isinstance(e, duckdb.InterruptException) else str(e)) from e  # only a real interrupt is a timeout
         finally:
             timer.cancel()
             timer.join()  # stop() may be mid-flight
@@ -93,6 +93,8 @@ class DuckDbEngine(Engine):
     def copy(self, src, dst_path) -> None:
         path = src.execute("select path from duckdb_databases() where database_name=current_database()").fetchone()[0]
         shutil.copyfile(path, dst_path)  # file copy; source stays read-only
+        if os.path.exists(path + ".wal"):  # un-checkpointed writes (crashed ingest) live only in the WAL
+            shutil.copyfile(path + ".wal", str(dst_path) + ".wal")
 
     def db_bytes(self, con) -> int:
         return con.execute("select block_size*total_blocks from pragma_database_size()").fetchone()[0]

@@ -186,3 +186,97 @@ def test_stale_interrupt_does_not_poison(ro):
 def test_introspection_denied(ro, sql):
     with pytest.raises(Rejected):
         execsql.run(ro, sql, engine="duckdb")
+
+
+# ---- D3 minors M1-M6 ----
+def test_m1_unrelated_error_not_labelled_timeout(ro):
+    """M1: a non-interrupt error while the timer fired must keep its own message."""
+    import threading
+    class Boom(duckdb.Error):
+        pass
+    with pytest.raises(Rejected) as ei:
+        with E.guarded(ro, 0.01):
+            time.sleep(0.1)  # timer fires
+            raise Boom("disk exploded")
+    assert "disk exploded" in str(ei.value) and "timed out" not in str(ei.value)
+    assert not [t for t in threading.enumerate() if isinstance(t, threading.Timer)]
+
+
+def test_m1_real_interrupt_still_timeout(ro):
+    with pytest.raises(Rejected, match="timed out"):
+        execsql.run(ro, "select count(*) from range(100000000000) a, range(1000000) b", timeout=0.3, engine="duckdb")
+    assert execsql.run(ro, "select 1", engine="duckdb")["rows"] == [(1,)]  # connection still usable
+
+
+def test_m2_copy_includes_wal(tmp_path):
+    """M2: a base with un-checkpointed WAL (crashed ingest) must copy with its data."""
+    import subprocess
+    p = tmp_path / "a.duckdb"
+    subprocess.run([sys.executable, "-c", f"import duckdb,os;c=duckdb.connect(r'{p}');c.execute('create table t(i int)');c.execute('insert into t select range from range(1000)');os._exit(0)"], check=True)
+    assert (tmp_path / "a.duckdb.wal").exists()
+    ro = E.open_ro(p)
+    assert ro.execute("select count(*) from t").fetchone() == (1000,)
+    dst = tmp_path / "b.duckdb"
+    E.copy(ro, dst)
+    ro.close()
+    c = E.open_ro(dst)
+    assert c.execute("select count(*) from t").fetchone() == (1000,)
+    c.close()
+
+
+def test_m3_arena_opens_one_copy_on_duckdb(tmp_path, monkeypatch):
+    """M3: memory/thread caps are per instance; pin that a DuckDB arena run opens exactly one extra instance (base + 1 copy), not one per candidate."""
+    from queryverse import arena
+    p = tmp_path / "t.duckdb"
+    k = duckdb.connect(str(p)); k.execute("create table t as select range a from range(1000)"); k.close()
+    opened = []
+    orig = type(E)._connect
+    monkeypatch.setattr(type(E), "_connect", lambda self, path, ro: (opened.append(str(path)), orig(self, path, ro))[1])
+    base = E.open_ro(p)
+    cands = [{"sql": f"select a from t where a < {n}", "label": f"c{n}", "with_index": False} for n in (10, 20, 30)]
+    j = arena.arena(base, "select a from t where a < 5", cands, engine="duckdb")
+    base.close()
+    assert j is not None and len(opened) == 2  # base + one copy
+
+
+def test_m4_replacement_scans_off(db):
+    """M4: a Python variable in the caller's frame must not be reachable as a table."""
+    leak = duckdb.sql("select 42 secret")  # noqa: F841
+    c = E.open_ro(db)
+    with pytest.raises(Exception):
+        c.execute("select * from leak").fetchall()
+    c.close()
+
+
+def test_m5_hostile_file_view_is_blocked(tmp_path):
+    """M5: an uploaded .duckdb carrying a view over read_text must not read the file."""
+    sec = tmp_path / "secret.txt"; sec.write_text("TOPSECRET")
+    p = tmp_path / "h.duckdb"
+    k = duckdb.connect(str(p)); k.execute(f"create view v as select * from read_text('{sec.as_posix()}')"); k.close()
+    c = E.open_ro(p)
+    with pytest.raises(Exception, match="(?i)permission|disabled|not allowed|external"):
+        execsql.run(c, "select * from v", engine="duckdb")
+    c.close()
+
+
+@pytest.mark.parametrize("fn", ["read_json", "read_ndjson", "read_json_objects", "read_text", "read_csv", "read_parquet"])
+def test_m6_file_readers_blocked_on_local_file(tmp_path, db, fn):
+    f = tmp_path / "s.txt"; f.write_text("SECRET")
+    c = E.open_ro(db)
+    with pytest.raises(Exception):
+        execsql.run(c, f"select * from {fn}('{f.as_posix()}')", engine="duckdb")
+    c.close()
+
+
+def test_m6_query_table_functions_and_locked_config(db):
+    c = E.open_ro(db)
+    # query()/query_table() run inside the same sandbox: nothing they can reach is outside it
+    assert execsql.run(c, "select * from query_table('t') limit 1", engine="duckdb")["rows"]
+    with pytest.raises(Exception):
+        execsql.run(c, "select * from query('select * from read_text(''x'')')", engine="duckdb")
+    for s in ["reset threads", "set threads=64", "set enable_external_access=true", "set memory_limit='64GB'"]:
+        with pytest.raises(Exception):
+            c.execute(s)
+    with pytest.raises(Rejected):
+        E.check_sql("select getenv('PATH')")
+    c.close()
