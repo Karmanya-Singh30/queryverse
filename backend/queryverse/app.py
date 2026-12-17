@@ -127,8 +127,12 @@ def query(id_: str, q: Q):
 
 def _duck_tree(id_, q, analyze):
     """Plain EXPLAIN on the read-only base; ANALYZE (which executes) only on a disposable copy."""
-    if analyze:
-        return plan_duckdb.explain_analyze_copy(ws, id_, q.sql, q.timeout)
+    if analyze:  # copies the whole db and executes the query: same one-at-a-time slot as experiments and the arena
+        _heavy_slot()
+        try:
+            return plan_duckdb.explain_analyze_copy(ws, id_, q.sql, q.timeout)
+        finally:
+            _HEAVY.release()
     return plan_duckdb.explain(_con(id_), q.sql, q.timeout)
 
 

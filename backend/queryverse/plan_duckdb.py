@@ -79,6 +79,9 @@ def explain(con, sql, timeout=5.0, analyze=False) -> list[dict]:
 def explain_analyze_copy(ws, id_, sql, timeout=5.0) -> list[dict]:
     """ANALYZE executes the query: run it on a disposable copy of the db, never the original."""
     from .workspace import open_ro
+    from .experiment import MAX_DB_BYTES
+    if os.path.getsize(ws.base_path(id_)) > MAX_DB_BYTES:
+        raise Rejected("database too large for an analyze copy")
     eid, path = ws.experiment_copy(id_)
     con = None
     try:

@@ -56,7 +56,7 @@ def run(con, sql: str, timeout=5.0, max_rows=1000, params=(), raw=False, engine=
     eng.check_sql(sql, con)
     t0 = time.perf_counter()
     with eng.guarded(con, timeout):
-        cur = con.execute(sql, params)  # sqlite3 refuses multiple statements in one execute
+        cur = con.execute(eng.prepare(con, sql, MAX_RESULT_BYTES // 4), params)  # sqlite3 refuses multiple statements in one execute
         cols = [d[0] for d in cur.description or []]
         rows, size, capped = [], 0, False
         while len(rows) <= max_rows:

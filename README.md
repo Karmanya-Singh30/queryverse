@@ -64,7 +64,7 @@ cd frontend; npm ci; npm run dev
 
 Open http://localhost:5173. `python samples/make_samples.py <dir>` writes `shop.db` (an unindexed join to optimise) and `weather.csv`. Set `QV_WORKSPACE` to move the workspace folder.
 
-Tests: `python -m pytest -q` from the repo root (355 tests with DuckDB installed; the DuckDB tests skip without it). CI (`.github/workflows/ci.yml`) has a `backend` job without DuckDB, a separate `duckdb` job with it, and a `frontend` build.
+Tests: `python -m pytest -q` from the repo root (359 tests with DuckDB installed; the DuckDB tests skip without it). CI (`.github/workflows/ci.yml`) has a `backend` job without DuckDB, a separate `duckdb` job with it, and a `frontend` build.
 
 ## DuckDB (optional)
 

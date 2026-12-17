@@ -62,11 +62,38 @@ class DuckDbEngine(Engine):
             raise Rejected("catalog/introspection functions are not allowed")
         if con is not None:  # the text scan misses names built at bind time (query('..'||'..'), views, macros, pg_settings): scan the bound plan too
             try:
-                plan = con.execute(f"EXPLAIN (FORMAT json) {sql}").fetchall()[0][1]
+                with self.guarded(con, 5.0):  # binding can constant-fold (e.g. range(40000000)): bound and interruptible
+                    plan = con.execute(f"EXPLAIN (FORMAT json) {sql}").fetchall()[0][1]
             except duckdb.Error as e:
                 raise Rejected(str(e)) from e
             if _DENY.search(plan.lower()):
                 raise Rejected("catalog/introspection functions are not allowed")
+
+    def prepare(self, con, sql, cap):
+        """Python converts a whole cell before any cap sees it and the timer can't interrupt that: refuse oversized cells in DuckDB itself."""
+        cols = con.execute("describe " + sql.rstrip().rstrip(";") + "\n").fetchall()
+        names = [c[0] for c in cols]
+        if len(set(names)) != len(names):  # can't address duplicate names; left unbounded (documented)
+            return sql
+        big = lambda t: bool(re.match(r"(VARCHAR|BLOB|JSON|BIT|STRUCT|MAP|UNION)|.*\]$", t))
+        if not any(big(c[1]) for c in cols):
+            return sql
+        sel = []
+        for n, t in ((c[0], c[1]) for c in cols):
+            q = '"%s"' % n.replace('"', '""')
+            if big(t):
+                if t.endswith("]"):  # list/array: element count is O(1); casting a huge list to text is itself slow and uninterruptible
+                    cond = f"len({q}) > {cap // 8}"
+                elif t.startswith("BLOB"):
+                    cond = f"octet_length({q}) > {cap}"
+                elif t.startswith("VARCHAR"):
+                    cond = f"strlen({q}) > {cap}"
+                else:  # struct/map/union/json/bit: a text cast is the only size measure (nested lists inside are not counted separately)
+                    cond = f"strlen(cast({q} as varchar)) > {cap}"
+                sel.append(f"case when {cond} then error('result cell too large') else {q} end as {q}")
+            else:
+                sel.append(q)
+        return f"select {', '.join(sel)} from ({sql.rstrip().rstrip(';')}\n) _qv"
 
     @contextlib.contextmanager
     def guarded(self, con, timeout):

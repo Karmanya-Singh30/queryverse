@@ -58,6 +58,10 @@ class SqliteEngine(Engine):
     def complete(self, sql: str) -> bool:
         return sqlite3.complete_statement(sql.rstrip() + "\n;")  # newline so a trailing -- comment can't swallow the ;
 
+    def prepare(self, con, sql: str, cap: int) -> str:
+        """SQL to actually execute; an engine may bound a single result cell here."""
+        return sql
+
     def check_sql(self, sql: str, con=None) -> None:
         """Called before every user statement runs; an engine rejects multi-statement/unsafe SQL here."""
         if not self.complete(sql):

@@ -1,7 +1,8 @@
 """CSV ingestion (hostile input) and schema inspection."""
-import csv, itertools, re, shutil
+import csv, itertools, os, re, shutil
 from .engine import get_engine
 from .engine_duckdb import _duckdb
+from .experiment import MAX_DB_BYTES
 from .workspace import Workspace
 
 MAX_CSV_ROWS = 1_000_000
@@ -72,6 +73,9 @@ def add_csv(ws: Workspace, path, table="data", engine="sqlite") -> str:
         shutil.rmtree(d, ignore_errors=True)  # no half-made DB left in ws.list()
         raise
     con.close()
+    if engine == "duckdb" and os.path.getsize(d / "base.db") > MAX_DB_BYTES:
+        shutil.rmtree(d, ignore_errors=True)
+        raise ValueError("imported csv is larger than %d MB once stored" % (MAX_DB_BYTES >> 20))
     return id_
 
 
@@ -81,8 +85,11 @@ def add_parquet(ws: Workspace, path, table="data") -> str:
     duckdb = _duckdb()
     id_, d = ws._new()
     try:
-        con = duckdb.connect(str(d / "base.db"), config={"memory_limit": "512MB", "threads": 2})
+        con = duckdb.connect(str(d / "base.db"), config={"memory_limit": "512MB", "threads": 2, "max_temp_directory_size": "1GB",
+                                                          "autoinstall_known_extensions": False, "autoload_known_extensions": False})
         try:
+            con.execute("set allowed_paths=['%s']" % str(path).replace("\\", "/").replace("'", "''"))  # only the uploaded file is readable
+            con.execute("set enable_external_access=false")
             cols = [r[0] for r in con.execute("describe select * from read_parquet(?)", [str(path)]).fetchall()]
             if not cols or len(cols) > MAX_COLS:
                 raise ValueError("parquet needs 1..%d columns" % MAX_COLS)
@@ -98,6 +105,8 @@ def add_parquet(ws: Workspace, path, table="data") -> str:
                 raise ValueError("parquet exceeds %d rows" % MAX_CSV_ROWS)
         finally:
             con.close()
+        if os.path.getsize(d / "base.db") > MAX_DB_BYTES:  # rows are capped, expanded bytes were not
+            raise ValueError("imported parquet is larger than %d MB once expanded" % (MAX_DB_BYTES >> 20))
         eng.open_ro(d / "base.db").close()  # must reopen under the sandbox
         ws.set_meta(d, "duckdb")
     except Exception:

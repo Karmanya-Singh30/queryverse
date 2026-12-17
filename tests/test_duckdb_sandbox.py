@@ -146,8 +146,10 @@ def test_missing_duckdb_gives_clear_error(monkeypatch):
 
 
 def test_nested_values_hit_byte_cap(ro):
-    r = execsql.run(ro, "select range(0, 3000000) l from range(20)", engine="duckdb")
+    r = execsql.run(ro, "select range(0, 800000) l from range(20)", engine="duckdb")
     assert r["bytes_capped"] and len(r["rows"]) < 20
+    with pytest.raises(Rejected, match="too large"):
+        execsql.run(ro, "select range(0, 3000000) l", engine="duckdb")
     r = execsql.run(ro, "select [repeat('x', 1000000)] l from range(100)", engine="duckdb")
     assert r["bytes_capped"]
 
@@ -328,3 +330,48 @@ def test_r2_csv_big_int_and_double(tmp_path):
     w = Workspace(tmp_path / "ws")
     r = w.open_base(ingest.add_csv(w, str(c), "x", engine="duckdb"))
     assert r.execute("select max(a), min(b) from x").fetchone() == (3000000000, 0.1)
+
+
+# ---- I1/I3/I4 ----
+def test_i1_huge_cells_refused_or_timed_out(hostile):
+    from queryverse import engine as E, execsql
+    from queryverse.engine_duckdb import DuckDbEngine
+    ro = DuckDbEngine().open_ro(hostile)
+    with pytest.raises(E.Rejected, match="too large"):
+        execsql.run(ro, "select repeat('x',50000000) from range(100)", engine="duckdb")
+    with pytest.raises(E.Rejected, match="timed out"):  # constant folding at bind time is now bounded too
+        execsql.run(ro, "select range(40000000)", timeout=1, engine="duckdb")
+    assert execsql.run(ro, "select a, [a] l from t", engine="duckdb")["rows"][0] == (0, [0])
+    assert execsql.run(ro, "select a, a from t", engine="duckdb")["rows"]  # duplicate names left alone
+
+
+def test_i3_analyze_copy_takes_heavy_slot_and_size_cap(tmp_path, monkeypatch):
+    from queryverse import plan_duckdb, experiment, engine as E
+    from queryverse.workspace import Workspace
+    import duckdb
+    w = Workspace(tmp_path / "ws"); id_, d = w._new()
+    duckdb.connect(str(d / "base.db")).close(); w.set_meta(d, "duckdb")
+    monkeypatch.setattr(experiment, "MAX_DB_BYTES", 1)
+    with pytest.raises(E.Rejected, match="too large"):
+        plan_duckdb.explain_analyze_copy(w, id_, "select 1")
+    import os; assert not [f for f in os.listdir(d) if f.startswith("exp-")]
+
+
+def test_i3_experiment_copy_includes_wal(tmp_path):
+    from queryverse.workspace import Workspace
+    w = Workspace(tmp_path / "ws"); id_, d = w._new(); (d / "base.db").write_bytes(b"x"); (d / "base.db.wal").write_bytes(b"w")
+    _, p = w.experiment_copy(id_)
+    assert open(str(p) + ".wal", "rb").read() == b"w"
+
+
+def test_i4_parquet_import_cannot_read_other_files(tmp_path, monkeypatch):
+    import duckdb
+    from queryverse import ingest, experiment
+    from queryverse.workspace import Workspace
+    pq = (tmp_path / "a.parquet").as_posix(); duckdb.sql(f"copy (select range a from range(1000)) to '{pq}' (format parquet)")
+    w = Workspace(tmp_path / "ws")
+    assert w.open_base(ingest.add_parquet(w, pq, "x"), ).execute("select count(*) from x").fetchone() == (1000,)
+    monkeypatch.setattr(ingest, "MAX_DB_BYTES", 1)
+    with pytest.raises(ValueError, match="expanded"):
+        ingest.add_parquet(w, pq, "y")
+    assert len(w.list()) == 1  # failed import leaves no directory

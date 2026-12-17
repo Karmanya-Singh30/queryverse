@@ -1,5 +1,5 @@
 """Workspace: imported DBs live as base.db copies; originals are only ever opened mode=ro."""
-import json, re, shutil, uuid
+import json, os, re, shutil, uuid
 from pathlib import Path
 from .engine import DEFAULT, get_engine
 
@@ -83,6 +83,8 @@ class Workspace:
         eid = uuid.uuid4().hex[:8]
         dst = base.parent / f"exp-{eid}.db"
         shutil.copyfile(base, dst)
+        if os.path.exists(str(base) + ".wal"):  # un-checkpointed writes live only in the WAL
+            shutil.copyfile(str(base) + ".wal", str(dst) + ".wal")
         return eid, dst
 
     def delete(self, id_: str) -> None:
