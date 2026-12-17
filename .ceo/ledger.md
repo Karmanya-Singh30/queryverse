@@ -5,5 +5,5 @@
 | T2 | ingest + schema + samples | done |
 | T3 | safe exec | done |
 | T4 | EQP parser | done |
-| T5 | frontend (show references first) | todo, blocked on his approval of references |
+| T5 | frontend: built, browser-checked (dark, 375px), detector clean | done |
 | T6 | CI + README | todo |

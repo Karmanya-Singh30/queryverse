@@ -1,0 +1,179 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import * as api from "./api";
+import type { PlanNode, QueryResult, Table } from "./api";
+
+const DEFAULT_SQL = "select c.country, count(*) as orders\nfrom orders o join customers c on c.id = o.customer_id\ngroup by c.country;";
+
+const Icon = ({ d }: { d: string }) => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
+);
+const I = { warn: "M8 2 1.5 13.5h13zM8 6.5v3.5M8 12v.01", up: "M8 11V3M4.5 6.5 8 3l3.5 3.5M3 13h10", play: "M4 3l9 5-9 5z" };
+
+function SchemaTree({ tables }: { tables: Table[] }) {
+  return (
+    <ul className="tree" aria-label="Tables">
+      {tables.map((t) => (
+        <li key={t.table}>
+          <details>
+            <summary>
+              <span className="name">{t.table}</span>
+              <span className="num muted">{t.rows.toLocaleString()}</span>
+            </summary>
+            <ul>
+              {t.columns.map((c) => (
+                <li key={c.name} className="col">
+                  <span>{c.name}{c.pk && <abbr title="Primary key" className="pk"> PK</abbr>}</span>
+                  <span className="muted">{c.type || "any"}</span>
+                </li>
+              ))}
+              {t.indexes.map((i) => (
+                <li key={i} className="col"><span>{i}</span><span className="muted">index</span></li>
+              ))}
+            </ul>
+          </details>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Grid({ r }: { r: QueryResult }) {
+  if (!r.columns.length) return <p className="empty">The statement ran and returned no columns.</p>;
+  return (
+    <>
+      <div className="scroll">
+        <table>
+          <thead><tr>{r.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+          <tbody>
+            {r.rows.map((row, i) => (
+              <tr key={i}>
+                {row.map((v, j) => (
+                  <td key={j} className={typeof v === "number" ? "num" : v === null ? "muted" : ""}>{v === null ? "NULL" : String(v)}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="foot num" role="status">
+        {r.rows.length.toLocaleString()} rows, {r.ms} ms{r.truncated && ` — stopped at the row cap; raise Max rows to see more`}
+      </p>
+    </>
+  );
+}
+
+function PlanTree({ nodes }: { nodes: PlanNode[] }) {
+  return (
+    <ul className="plan">
+      {nodes.map((n) => (
+        <li key={n.id}>
+          <div className="step">
+            <code>{n.detail}</code>
+            {n.full_scan && <span className="flag"><Icon d={I.warn} /> Full scan</span>}
+          </div>
+          {n.children.length > 0 && <PlanTree nodes={n.children} />}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export default function App() {
+  const [dbs, setDbs] = useState<string[]>([]);
+  const [db, setDb] = useState("");
+  const [tables, setTables] = useState<Table[]>([]);
+  const [sql, setSql] = useState(DEFAULT_SQL);
+  const [timeout, setTimeout_] = useState(5);
+  const [maxRows, setMaxRows] = useState(1000);
+  const [tab, setTab] = useState<"results" | "plan">("results");
+  const [result, setResult] = useState<QueryResult | null>(null);
+  const [plan, setPlan] = useState<PlanNode[] | null>(null);
+  const [error, setError] = useState("");
+  const [importErr, setImportErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
+
+  const select = useCallback(async (id: string) => {
+    setDb(id); setResult(null); setPlan(null); setError("");
+    try { setTables(id ? await api.getSchema(id) : []); } catch (e) { setImportErr((e as Error).message); }
+  }, []);
+
+  useEffect(() => {
+    api.listDbs().then((l) => { setDbs(l); if (l[0]) select(l[0]); }).catch((e) => setImportErr(e.message));
+  }, [select]);
+
+  const run = async () => {
+    if (!db || busy) return;
+    setBusy(true); setError("");
+    const [q, p] = await Promise.allSettled([api.runQuery(db, sql, timeout, maxRows), api.getPlan(db, sql)]);
+    if (q.status === "fulfilled") { setResult(q.value); setTab("results"); } else { setResult(null); setError(q.reason.message); }
+    setPlan(p.status === "fulfilled" ? p.value : null);
+    setBusy(false);
+  };
+
+  const upload = async (f?: File) => {
+    if (!f) return;
+    setImportErr("");
+    try {
+      const { id } = await api.importDb(f);
+      setDbs(await api.listDbs());
+      await select(id);
+    } catch (e) { setImportErr((e as Error).message); }
+    if (file.current) file.current.value = "";
+  };
+
+  return (
+    <div className="app">
+      <aside aria-label="Schema">
+        <header>
+          <h1>QUERYVERSE</h1>
+        </header>
+        <div className="side-controls">
+          <label>Database
+            <select value={db} onChange={(e) => select(e.target.value)} disabled={!dbs.length}>
+              {!dbs.length && <option value="">None imported</option>}
+              {dbs.map((d) => <option key={d} value={d}>{d}</option>)}
+            </select>
+          </label>
+          <button type="button" onClick={() => file.current?.click()}><Icon d={I.up} /> Import SQLite or CSV</button>
+          <input ref={file} type="file" accept=".db,.sqlite,.sqlite3,.csv" hidden onChange={(e) => upload(e.target.files?.[0])} />
+          {importErr && <p className="err" role="alert">{importErr}</p>}
+        </div>
+        {tables.length ? <SchemaTree tables={tables} /> : <p className="empty">Import a database to see its tables. The original file is never modified; a copy is stored in the workspace.</p>}
+      </aside>
+
+      <main>
+        <section className="editor" aria-label="SQL">
+          <label htmlFor="sql">SQL (one SELECT statement)</label>
+          <textarea id="sql" spellCheck={false} value={sql} onChange={(e) => setSql(e.target.value)}
+            onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); run(); } }} />
+          <div className="bar">
+            <button type="button" className="primary" onClick={run} disabled={!db}>
+              {busy ? <span className="spin" aria-hidden="true" /> : <Icon d={I.play} />} Run <kbd>Ctrl+Enter</kbd>
+            </button>
+            <label className="inline">Timeout (s)<input type="number" min={1} max={30} value={timeout} onChange={(e) => setTimeout_(+e.target.value || 1)} /></label>
+            <label className="inline">Max rows<input type="number" min={1} max={10000} value={maxRows} onChange={(e) => setMaxRows(+e.target.value || 1)} /></label>
+          </div>
+          {error && <p className="err" role="alert">{error}</p>}
+        </section>
+
+        <section className="out" aria-label="Output">
+          <div role="tablist" aria-label="Output">
+            {(["results", "plan"] as const).map((t) => (
+              <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t === "results" ? "Results" : "Plan"}</button>
+            ))}
+          </div>
+          <div role="tabpanel" className="panel">
+            {tab === "results" && (result ? <Grid r={result} /> : <p className="empty">{db ? "Run a query to see rows here." : "Choose or import a database first."}</p>)}
+            {tab === "plan" && (plan ? (
+              <>
+                <PlanTree nodes={plan} />
+                <p className="foot">SQLite plan text only. Per-step row counts and costs are not available from SQLite here.</p>
+              </>
+            ) : <p className="empty">{error ? "No plan: the query was rejected. Fix the error above." : "Run a query to see how SQLite will execute it."}</p>)}
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
