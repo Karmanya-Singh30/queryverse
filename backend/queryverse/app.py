@@ -362,7 +362,7 @@ def delete_arena(id_: str, run_id: str):
 
 PLAN_FLIP_NOTE = ("plan_flip with analyze=false is weak evidence: SQLite chooses plans from stored statistics, not from table size, "
                   "so a plan that stays put without ANALYZE says little about a real table of that size.")
-COMPARE_WORDING = ("'same result on this data' is a multiset match on this data only, not a proof of equivalence. Totals are the "
+COMPARE_WORDING = ("'same result on this data' is a multiset match on this data only; it says nothing about other data. Totals are the "
                    "sum of per-query warm medians over the queries counted; no ranking beyond those measured medians is claimed.")
 
 

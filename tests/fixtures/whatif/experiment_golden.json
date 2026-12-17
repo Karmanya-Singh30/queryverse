@@ -203,6 +203,6 @@
   },
   "sqlite_version": "3.45.3",
   "truncated": true,
-  "warning": "results truncated at max_rows; equivalence not checked, candidate must not be ranked"
+  "warning": "results truncated at max_rows; same-result check skipped, candidate must not be ranked"
  }
 }

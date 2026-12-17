@@ -132,7 +132,7 @@ def experiment(base, sql: str, ddl: str, timeout=5.0, max_rows=1000, runs=None, 
     if equal is False:
         out["warning"] = "result multisets differ on this data; candidate must not be ranked"
     elif equal is None:
-        out["warning"] = "results truncated at max_rows; equivalence not checked, candidate must not be ranked"
+        out["warning"] = "results truncated at max_rows; same-result check skipped, candidate must not be ranked"
     if runs is not None:
         out["bench"] = q["bench"]
     return out

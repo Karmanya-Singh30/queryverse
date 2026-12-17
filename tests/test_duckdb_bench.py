@@ -58,7 +58,7 @@ def test_arena_rewrite_only_and_records_engine(cd):
     assert j["engine"] == "duckdb" and "sqlite_version" not in j and j["environment"]["threads"] >= 1
     assert j["candidates"] and all(x["comparison"]["verdict"] in ("same_on_this_data", "same_within_float_tolerance") for x in j["candidates"])
     assert all(x["bench"]["engine"] == "duckdb" for x in j["candidates"])
-    assert "equivalent" not in j["candidates"][0]["comparison"]["statement"].replace("equivalence", "").replace("not a proof of ", "")
+    assert "equivalent" not in j["candidates"][0]["comparison"]["statement"]
     assert c.get(f"/api/dbs/{d}/arena").json()["items"][0]["engine"] == "duckdb"
     assert c.get(f"/api/dbs/{d}/arena/{j['arena_id']}").json()["engine"] == "duckdb"
     rep = c.get(f"/api/dbs/{d}/arena/{j['arena_id']}/report").text

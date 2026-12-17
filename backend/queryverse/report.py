@@ -64,7 +64,7 @@ def _measured_sec(wl) -> str:
                    f"<td>{_j(q.get('bench'))}</td><td>{e(q.get('error') or '')}</td></tr>" for q in wl["queries"])
     return (f"<div class=meas><h2>MEASURED</h2><p>Change</p>{_kv({'change': wl['change']})}<p>Total ({e(wl['total']['aggregation'])})</p>{_kv(wl['total'])}"
             f"<table><tr><th>query</th><th>state</th><th>result</th><th>plan changed</th><th>raw benchmark</th><th>error</th></tr>{rows}</table>"
-            f"{_kv({'counts': wl['counts']})}<p>\"same result on this data\" is a multiset match on this data, not a proof of equivalence.</p></div>")
+            f"{_kv({'counts': wl['counts']})}<p>\"same result on this data\" is a multiset match on this data only; it says nothing about other data.</p></div>")
 
 
 def _scale_sec(r) -> str:

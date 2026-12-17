@@ -54,7 +54,6 @@ Measured example and how to reproduce it: README, "What-If Laboratory"; captured
 
 **Workload runs and predictions**
 - Results are "same result on this data" (multiset match on one snapshot), warm runs only.
-- Some older warning strings (the `experiment()` warning, the Compare `wording` field, the offline report footer) still use the word "equivalence" in the phrase "not a proof of". Left unchanged.
 - **Scale:** rows are replicated, so value distributions and key uniqueness are not preserved; timings are labelled synthetic and are a guide, not a forecast. Capped at 2,000,000 rows or 500 MB per copy. `plan_flip` with `analyze` off is weak evidence (SQLite plans from stored statistics, not table size). No test covers a mid-insert timeout or the page-count cap during replication.
 - **Predictions are static** (plan text plus SQL text). Rule R1 (scan to search) was checked against this host's SQLite 3.45.3 plan text only; other SQLite versions word plans differently. Rule R3 (the star claim) is "not testable" unless the workload reports columns before and after; the evidence for it is the column lists only. R4 is hedged on purpose. The scorecard shows whether a claim held on the one measured workload, not that it will hold elsewhere.
 - **Busy path:** a second heavy request returns HTTP 429. The unit test only held the semaphore. The real path was exercised once through the API with two concurrent scale requests (one 200, one 429; `examples/whatif-shop/measure.py`).

@@ -28,8 +28,8 @@ def res_bytes(r):
 FLOAT_TOL, MAX_FLOAT_TOL, SAMPLE_ROWS, SAMPLE_CHARS = 1e-9, 1e-3, 5, 100
 SAME, SAME_TOL, DIFFERENT, ORDER_DIFFERS, NOT_COMPARABLE = "same_on_this_data", "same_within_float_tolerance", "different", "order_differs", "not_comparable"
 WORDING = {
-    SAME: "Same result on this data (equal result multiset on this snapshot). Not a proof of equivalence on other data.",
-    SAME_TOL: "Same result on this data within a float tolerance (non-float values exactly equal). Not a proof of equivalence.",
+    SAME: "Same result on this data (equal result multiset on this snapshot). Says nothing about other data.",
+    SAME_TOL: "Same result on this data within a float tolerance (non-float values exactly equal). Says nothing about other data.",
     DIFFERENT: "Different result on this data; this candidate is not a valid replacement here.",
     ORDER_DIFFERS: "Same rows but a different order, and the original has ORDER BY; ties in the sort key may explain it. Not ranked.",
     NOT_COMPARABLE: "Not comparable; never ranked.",
@@ -334,7 +334,7 @@ def _arena(base, sql, candidates, index_ddl, timeout, max_rows, runs, float_tol,
                 "limits": {"timeout_s": timeout, "max_rows": max_rows, "runs": runs, "float_tolerance": float_tol, "total_budget_s": TOTAL_BUDGET_S,
                            "max_candidates": MAX_CANDIDATES},
                 "seeds": {"random": None, "note": "no pseudo-random choices are made; benchmark run order alternates deterministically (see bench.order)"},
-                "equivalence_wording": "A candidate is called 'same on this data' only when its result multiset equals the original's on this snapshot; this is empirical, not a proof of equivalence.",
+                "equivalence_wording": "A candidate is called 'same on this data' only when its result multiset equals the original's on this snapshot; this is empirical and says nothing about other data.",
                 "bench_label": bench.LABEL if runs is not None else None, "environment": environment(base, engine), **({"sqlite_version": eng.version} if eng.name == "sqlite" else {}),
                 "elapsed_s": round(time.monotonic() - t_start, 2)}
     finally:

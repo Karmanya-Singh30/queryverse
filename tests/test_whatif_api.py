@@ -49,7 +49,7 @@ def test_run_scorecard_save_list_get_report_delete(client):
     assert h_.status_code == 200 and h_.headers["content-type"].startswith("text/html") and "attachment" in h_.headers["content-disposition"]
     page = h_.text
     assert not re.search(r"https?://|//[a-z]", page, re.I) and not re.search(r"<script|<link|src=", page, re.I)
-    for need in ("PREDICTION", "MEASURED", "PREDICTION SCORECARD", "class=pred", "class=meas", "not a proof of equivalence"):
+    for need in ("PREDICTION", "MEASURED", "PREDICTION SCORECARD", "class=pred", "class=meas", "says nothing about other data"):
         assert need in page
     pred = page.split("<div class=pred>")[1].split("</div>")[0]  # first dashed box: the prediction itself
     assert not re.search(r"\b\d+(\.\d+)?\s*ms\b|median_ms", pred)
@@ -95,7 +95,7 @@ def test_compare_side_by_side_and_report(client):
     out = r.json()
     assert out["kind"] == "compare" and len(out["changes"]) == 2 and len(out["matrix"]) == 2 and len(out["matrix"][0]["cells"]) == 2
     assert out["changes"][0]["total"]["aggregation"] == "sum of per-query warm medians"
-    assert "equivalent" not in out["wording"].replace("proof of equivalence", "")
+    assert "equivalent" not in out["wording"]
     page = c.get(f"/api/dbs/{d}/whatif/{out['whatif_id']}/report").text
     assert "side by side" in page and not re.search(r"https?://|<script|<link|src=", page, re.I)
     assert c.get(f"/api/dbs/{d}/whatif").json()["items"][0]["changes"] == ["create_index", "drop_column"]

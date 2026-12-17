@@ -108,7 +108,7 @@
      "float_tolerance_used": true,
      "tolerance": 1e-09,
      "rankable": true,
-     "statement": "Same result on this data within a float tolerance (non-float values exactly equal). Not a proof of equivalence."
+     "statement": "Same result on this data within a float tolerance (non-float values exactly equal). Says nothing about other data."
     },
     "rank": null,
     "bench": {
@@ -184,7 +184,7 @@
      "float_tolerance_used": true,
      "tolerance": 1e-09,
      "rankable": true,
-     "statement": "Same result on this data within a float tolerance (non-float values exactly equal). Not a proof of equivalence."
+     "statement": "Same result on this data within a float tolerance (non-float values exactly equal). Says nothing about other data."
     },
     "rank": null,
     "bench": {

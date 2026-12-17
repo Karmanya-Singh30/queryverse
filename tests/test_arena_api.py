@@ -35,7 +35,7 @@ def test_run_list_get_report_delete(client):
     assert h.status_code == 200 and h.headers["content-type"].startswith("text/html") and "attachment" in h.headers["content-disposition"]
     page = h.text
     assert not re.search(r"https?://|//[a-z]", page, re.I) and "<script" not in page.lower() and "<link" not in page.lower() and "src=" not in page.lower()
-    for need in ("SQLite", "not a proof of equivalence", "Environment", "raw benchmark", rec["candidates"][0]["sql"]):
+    for need in ("SQLite", "says nothing about other data", "Environment", "raw benchmark", rec["candidates"][0]["sql"]):
         assert need in page
     j = c.get(f"/api/dbs/{d}/arena/{rid}/report?format=json")
     assert j.json()["id"] == rid

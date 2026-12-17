@@ -156,7 +156,7 @@ def test_original_untouched_and_tempdirs_cleaned(con):
 
 def test_report_fields(con):
     r = go(con, "select 1", ["select 1"])
-    assert r["environment"]["sqlite_version"] and r["seeds"]["random"] is None and "proof" in r["equivalence_wording"]
+    assert r["environment"]["sqlite_version"] and r["seeds"]["random"] is None and "empirical" in r["equivalence_wording"]
     assert r["limits"]["max_candidates"] == 8
 
 

@@ -478,7 +478,7 @@
  },
  "compare": {
   "kind": "compare",
-  "wording": "'same result on this data' is a multiset match on this data only, not a proof of equivalence. Totals are the sum of per-query warm medians over the queries counted; no ranking beyond those measured medians is claimed.",
+  "wording": "'same result on this data' is a multiset match on this data only; it says nothing about other data. Totals are the sum of per-query warm medians over the queries counted; no ranking beyond those measured medians is claimed.",
   "aggregation": "sum of per-query warm medians",
   "engine": "sqlite",
   "changes": [
