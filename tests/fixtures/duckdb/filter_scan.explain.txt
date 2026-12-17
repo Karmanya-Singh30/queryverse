@@ -1,0 +1,14 @@
+{
+ "query": "select * from orders where status='x1'",
+ "mode": "EXPLAIN",
+ "cols": [
+  "explain_key",
+  "explain_value"
+ ],
+ "rows": [
+  [
+   "physical_plan",
+   "\u256d\u2500 Projection \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e\n\u2502 Projections: id, cust,    \u2502\n\u2502              amt, status  \u2502\n\u2502 ~25,000 rows              \u2502\n\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u252c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f\n\u256d\u2500 Seq Scan \u2500\u2500\u2534\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e\n\u2502 Table: memory.main.orders \u2502\n\u2502 Type: Sequential Scan     \u2502\n\u2502 Projections: status, id,  \u2502\n\u2502              cust, amt    \u2502\n\u2502 Filters: status = 'x1'    \u2502\n\u2502 ~25,000 rows              \u2502\n\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f\n"
+  ]
+ ]
+}

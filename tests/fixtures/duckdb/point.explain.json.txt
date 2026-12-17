@@ -1,0 +1,14 @@
+{
+ "query": "select * from orders where id=500",
+ "mode": "EXPLAIN (FORMAT json)",
+ "cols": [
+  "explain_key",
+  "explain_value"
+ ],
+ "rows": [
+  [
+   "physical_plan",
+   "[\n    {\n        \"name\": \"SEQ_SCAN\",\n        \"children\": [],\n        \"extra_info\": {\n            \"Table\": \"memory.main.orders\",\n            \"Type\": \"Sequential Scan\",\n            \"Projections\": [\n                \"id\",\n                \"cust\",\n                \"amt\",\n                \"status\"\n            ],\n            \"Filters\": \"(id = 500)\",\n            \"Estimated Cardinality\": \"1\"\n        }\n    }\n]"
+  ]
+ ]
+}

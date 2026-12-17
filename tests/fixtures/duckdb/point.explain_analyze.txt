@@ -1,0 +1,14 @@
+{
+ "query": "select * from orders where id=500",
+ "mode": "EXPLAIN ANALYZE",
+ "cols": [
+  "explain_key",
+  "explain_value"
+ ],
+ "rows": [
+  [
+   "analyzed_plan",
+   "\u256d\u2500 Summary \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e\n\u2502 Total Time: 0.0011s \u2502\n\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f\n\u256d\u2500 Table Scan \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e\n\u2502 Table: memory.main.orders \u2502\n\u2502 Type: Sequential Scan     \u2502\n\u2502 Projections: id, cust,    \u2502\n\u2502              amt, status  \u2502\n\u2502 Filters: id = 500         \u2502\n\u2502 Row Groups Scanned: 1 / 1 \u2502\n\u2502 1 row                 0\u00b5s \u2502\n\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f\n"
+  ]
+ ]
+}
