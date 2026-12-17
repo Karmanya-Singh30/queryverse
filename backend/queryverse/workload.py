@@ -36,8 +36,8 @@ def _total(qs) -> dict:
     return out
 
 
-def run_workload(base, queries, change, timeout=5.0, max_rows=1000, runs=None, engine=None) -> dict:
-    """`base` is the read-only source handle. `runs` (None = off, else 1..50) adds a warm benchmark of each comparable query."""
+def run_workload(base, queries, change, timeout=5.0, max_rows=1000, runs=None, engine=None, deadline=None) -> dict:
+    """`deadline` (time.monotonic value) replaces the own 120 s budget so several runs can share one. `base` is the read-only source handle. `runs` (None = off, else 1..50) adds a warm benchmark of each comparable query."""
     timeout, max_rows = check_limits(timeout, max_rows)
     if runs is not None:
         bench.check_runs(runs)
@@ -56,7 +56,7 @@ def run_workload(base, queries, change, timeout=5.0, max_rows=1000, runs=None, e
     if eng.db_bytes(base) > X.MAX_DB_BYTES:
         raise Rejected("database too large for an experiment copy")
     t_start = time.monotonic()
-    left = lambda: TOTAL_BUDGET_S - (time.monotonic() - t_start)
+    left = lambda: (deadline if deadline is not None else t_start + TOTAL_BUDGET_S) - time.monotonic()
 
     def step(what):
         if left() < 0.5:
@@ -100,10 +100,10 @@ def run_workload(base, queries, change, timeout=5.0, max_rows=1000, runs=None, e
         qs = []
         for sql in queries:
             q = {"sql": sql, "state": "unavailable", "error": blocked, "plan_before": None, "plan_after": None, "plan_diff": None,
-                 "rows_before": None, "rows_after": None, "truncated": None, "multiset_equal": None, "result": NA, "bench": None}
+                 "rows_before": None, "rows_after": None, "columns_before": None, "columns_after": None, "truncated": None, "multiset_equal": None, "result": NA, "bench": None}
             qs.append(q)
             pb, rb = _side(bc, sql, step("this query"), max_rows, engine)
-            q.update(plan_before=pb, rows_before=len(rb["rows"]))
+            q.update(plan_before=pb, rows_before=len(rb["rows"]), columns_before=rb["columns"])
             if ac is None:
                 continue
             try:
@@ -117,7 +117,7 @@ def run_workload(base, queries, change, timeout=5.0, max_rows=1000, runs=None, e
             equal = X._multiset(rb["rows"]) == X._multiset(ra["rows"]) if comparable else None
             diff = _plan_diff(pb, pa)
             q.update(state="ok", error=None, plan_after=pa, plan_diff={**diff, "scan_to_search": _scan_to_search(pb, pa)},
-                     rows_after=len(ra["rows"]), truncated=not comparable, multiset_equal=equal,
+                     rows_after=len(ra["rows"]), columns_after=ra["columns"], truncated=not comparable, multiset_equal=equal,
                      result=SAME if equal else DIFF if equal is False else NA)
             if runs is not None:
                 q["bench"] = (bench.bench(bc, ac, sql, runs, timeout, max_rows, budget=min(bench.MAX_TOTAL_S, max(0.1, left())), engine=engine)

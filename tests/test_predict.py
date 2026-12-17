@@ -127,7 +127,10 @@ def test_r3_star_is_shape_change_scored_from_column_lists_only(shop, ws):
     assert p and "result shape changes" in p[0]["claim"]
     w = workload.run_workload(c, [SELECT_ALL], D, max_rows=10000)
     obs = lambda w: P.predict_outcome(r, w)["per_query"][0]["outcomes"][0]["observed"]
-    assert obs(w) == "not testable"                                            # the real workload has no column lists: no guessing from rows
+    assert obs(w) == "held"                                                    # the real workload now carries column lists
+    for k in ("columns_before", "columns_after"):
+        w["queries"][0].pop(k)
+    assert obs(w) == "not testable"                                            # without column lists: no guessing from rows
     for rows_before in (0, 4):                                                 # row count and emptiness must not matter
         w["queries"][0].update(rows_before=rows_before, columns_before=["id", "customer_id", "total", "status"], columns_after=["id", "customer_id", "status"])
         assert obs(w) == "held"

@@ -1,8 +1,9 @@
-import gc, os, tempfile, threading
+import gc, os, tempfile, threading, time
+from typing import Annotated
 from fastapi import FastAPI, Form, HTTPException, UploadFile
-from pydantic import BaseModel, Field, StrictInt
+from pydantic import BaseModel, Field, StrictBool, StrictInt
 from fastapi.responses import Response
-from . import arena, candidates, diagnose, execsql, experiment, history, ingest, plan, plan_duckdb, report, rewrites
+from . import arena, candidates, diagnose, execsql, experiment, history, ingest, plan, plan_duckdb, predict, report, rewrites, scale, workload
 from .engine import get_engine
 from .workspace import Workspace
 
@@ -32,6 +33,42 @@ class Arena(Q):
     index_ddl: str | None = Field(None, max_length=experiment.MAX_DDL)
     runs: StrictInt | None = None
     float_tol: float = arena.FLOAT_TOL
+
+
+Sql = Annotated[str, Field(max_length=experiment.MAX_SQL)]
+Queries = Annotated[list[Sql], Field(min_length=1, max_length=workload.MAX_QUERIES)]
+Change = dict | Annotated[str, Field(max_length=experiment.MAX_DDL)]  # W1 spec, or (run/compare only) one CREATE INDEX string
+
+
+class WPredict(BaseModel):
+    queries: Queries
+    change: dict
+
+
+class _Lim(BaseModel):
+    timeout: float = 5.0
+    max_rows: int = 10000
+
+
+class WRun(_Lim):
+    queries: Queries
+    change: Change
+    runs: StrictInt | None = None
+
+
+class WCompare(_Lim):
+    queries: Queries
+    runs: StrictInt | None = None
+    changes: list[Change] = Field(min_length=2, max_length=4)
+
+
+class WScale(_Lim):
+    sql: str = Field(max_length=experiment.MAX_SQL)
+    table: str = Field(max_length=200)
+    factors: list[StrictInt] = Field([1, 2, 5, 10], max_length=10)
+    change: dict | None = None
+    analyze: StrictBool = False
+    runs: StrictInt | None = None
 
 
 class Bench(Q):
@@ -320,6 +357,116 @@ def arena_report(id_: str, run_id: str, format: str = "html"):
 def delete_arena(id_: str, run_id: str):
     if not _hist(id_, history.delete, run_id, sub="arena"):
         raise HTTPException(404, "unknown arena run")
+    return {"deleted": run_id}
+
+
+PLAN_FLIP_NOTE = ("plan_flip with analyze=false is weak evidence: SQLite chooses plans from stored statistics, not from table size, "
+                  "so a plan that stays put without ANALYZE says little about a real table of that size.")
+COMPARE_WORDING = ("'same result on this data' is a multiset match on this data only, not a proof of equivalence. Totals are the "
+                   "sum of per-query warm medians over the queries counted; no ranking beyond those measured medians is claimed.")
+
+
+@app.post("/api/dbs/{id_}/whatif/predict")
+def whatif_predict(id_: str, w: WPredict):  # read-only: nothing is copied or run, so no heavy slot and nothing is saved
+    con = None
+    try:
+        en = _eng(id_, "whatif_predict")
+        con = _con(id_)
+        return predict.predict(con, w.queries, w.change, en)
+    except execsql.Rejected as ex:
+        raise HTTPException(400, str(ex))
+    finally:
+        if con is not None:
+            con.close()
+
+
+def _whatif_heavy(id_, cap, sql, fn):
+    _heavy_slot()
+    con = None
+    try:
+        en = _eng(id_, cap)
+        con = _con(id_)
+        out = fn(con, en)
+    except execsql.Rejected as ex:
+        raise HTTPException(400, str(ex))
+    finally:
+        if con is not None:
+            con.close()
+        _HEAVY.release()
+    s = _save(id_, "whatif", sql, out)  # whatif/history/, removed with the db
+    return {**out, **{("saved" if k == "saved" else "whatif_id" if k == "id" else "save_error"): v for k, v in s.items()}}
+
+
+@app.post("/api/dbs/{id_}/whatif/run")
+def whatif_run(id_: str, w: WRun):
+    def go(con, en):
+        pred = predict.predict(con, w.queries, w.change, en) if isinstance(w.change, dict) else None  # before any copy: plans of the current db
+        wl = workload.run_workload(con, w.queries, w.change, w.timeout, w.max_rows, w.runs, engine=en)
+        return {"kind": "run", "prediction": pred, "measured": wl, "scorecard": predict.predict_outcome(pred, wl) if pred else None,
+                "scorecard_note": None if pred else "no prediction rules for a CREATE INDEX string change; send a change spec object to get a scorecard"}
+    return _whatif_heavy(id_, "index_experiments" if isinstance(w.change, str) else "whatif_schema", w.queries[0], go)
+
+
+@app.post("/api/dbs/{id_}/whatif/scale")
+def whatif_scale(id_: str, w: WScale):
+    def go(con, en):
+        out = scale.run_scale(con, w.sql, w.table, w.factors, w.change, w.analyze, w.timeout, w.max_rows, w.runs, engine=en)
+        return {"kind": "scale", **out, **({} if w.analyze else {"plan_flip_note": PLAN_FLIP_NOTE})}
+    return _whatif_heavy(id_, "whatif_scale", w.sql, go)
+
+
+@app.post("/api/dbs/{id_}/whatif/compare")
+def whatif_compare(id_: str, w: WCompare):
+    def go(con, en):
+        deadline = time.monotonic() + arena.TOTAL_BUDGET_S  # one budget across ALL changes, not one each
+        res = [workload.run_workload(con, w.queries, c, w.timeout, w.max_rows, w.runs, engine=en, deadline=deadline) for c in w.changes]
+        cell = lambda q: {"state": q["state"], "result": q["result"], "plan_changed": (q["plan_diff"] or {}).get("changed"),
+                          **{k: (q["bench"] or {}).get(k, {}).get("median_ms") for k in ("before", "after")}}
+        return {"kind": "compare", "wording": COMPARE_WORDING, "aggregation": workload.AGGREGATION, "engine": en,
+                "changes": [{"change": r["change"], "total": r["total"], "counts": r["counts"]} for r in res],
+                "matrix": [{"sql": sql, "cells": [cell(r["queries"][i]) for r in res]} for i, sql in enumerate(w.queries)]}
+    return _whatif_heavy(id_, "whatif_schema" if all(isinstance(c, dict) for c in w.changes) else "index_experiments", w.queries[0], go)
+
+
+def _whatif_summary(r):
+    cs = r.get("changes") or [(r.get("measured") or r).get("change")]
+    return {"id": r.get("id"), "ts": r.get("ts"), "kind": r.get("kind"), "engine": r.get("engine") or (r.get("measured") or {}).get("engine") or "sqlite",
+            "queries": len(r.get("matrix") or (r.get("measured") or {}).get("queries") or [r.get("sql")]),
+            "changes": [(c or {}).get("kind") or (c or {}).get("change", {}).get("kind") for c in cs]}
+
+
+@app.get("/api/dbs/{id_}/whatif")
+def list_whatif(id_: str, limit: str = "50", offset: str = "0"):
+    n = [int(v) if v.isascii() and v.isdigit() and len(v) <= 9 else None for v in (limit, offset)]
+    return _hist(id_, history.list_, *n, sub="whatif", summary=_whatif_summary)
+
+
+def _whatif_rec(id_, run_id):
+    rec = _hist(id_, history.get, run_id, sub="whatif")
+    if rec is None:
+        raise HTTPException(404, "unknown what-if run")
+    return rec
+
+
+@app.get("/api/dbs/{id_}/whatif/{run_id}")
+def get_whatif(id_: str, run_id: str):
+    return _whatif_rec(id_, run_id)
+
+
+@app.get("/api/dbs/{id_}/whatif/{run_id}/report")
+def whatif_report(id_: str, run_id: str, format: str = "html"):
+    if format not in ("html", "json"):
+        raise HTTPException(400, "format must be html or json")
+    rec = _whatif_rec(id_, run_id)
+    body, mt = (report.whatif_html(rec), "text/html") if format == "html" else (report.json_(rec), "application/json")
+    return Response(body, media_type=mt, headers={"Content-Disposition": f'attachment; filename="queryverse-whatif-{run_id}.{format}"',
+                                                  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"})
+
+
+@app.delete("/api/dbs/{id_}/whatif/{run_id}")
+def delete_whatif(id_: str, run_id: str):
+    if not _hist(id_, history.delete, run_id, sub="whatif"):
+        raise HTTPException(404, "unknown what-if run")
     return {"deleted": run_id}
 
 
