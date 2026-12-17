@@ -118,7 +118,8 @@ def test_caps_refuse_before_building(tmp_path, monkeypatch):
         go(p)  # largest factor 10 -> 400 rows
     assert go(p, factors=[1, 5])["factors"][-1]["rows"] == 200  # 200 <= 300 passes
     monkeypatch.setattr(scale, "MAX_ROWS", 2_000_000)
-    monkeypatch.setattr(scale, "MAX_BYTES", 100_000)
+    monkeypatch.setattr(scale, "MAX_BYTES", 2_000_000)
+    monkeypatch.setattr(scale, "_table_bytes", lambda *a: 1_000_000)  # host-independent: dbstat may or may not exist
     with pytest.raises(Rejected, match="exceed the caps|too large"):
         go(p)
     assert tmps() == before
@@ -152,3 +153,14 @@ def test_duckdb_refused(tmp_path):
     pytest.importorskip("duckdb")
     with pytest.raises(Rejected, match="whatif_scale"):
         scale.run_scale(ro(mk(tmp_path)), "select 1", "t", engine="duckdb")
+
+
+def test_trigger_refusal_is_case_insensitive_and_extreme_rowids_refused(tmp_path):
+    (tmp_path / "a").mkdir(); (tmp_path / "b").mkdir()
+    p = mk(tmp_path / "a", "create table W2(id integer primary key, x)", "insert into W2 values (1,1),(2,2)",
+           "create trigger tr after insert on W2 begin insert into W2(x) values(9); end")
+    with pytest.raises(Rejected):
+        go(p, "select count(*) from w2", table="w2")
+    q = mk(tmp_path / "b", "create table big(id integer primary key, x)", "insert into big values (-9223372036854775808,1)", "insert into big values (-1,2)")
+    with pytest.raises(Rejected, match="overflow"):
+        go(q, "select count(*) from big", table="big")

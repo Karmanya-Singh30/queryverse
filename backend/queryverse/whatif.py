@@ -88,7 +88,7 @@ def introspect(con, table) -> dict:
     for r in con.execute("select id, \"table\", \"from\", \"to\", on_update, on_delete from pragma_foreign_key_list(?) order by id, seq", (table,)):
         fks.setdefault(r[0], dict(ref=r[1], frm=[], to=[], upd=r[4], dele=r[5]))
         fks[r[0]]["frm"].append(r[2]); fks[r[0]]["to"].append(r[3])
-    trig = [r[0] for r in con.execute("select sql from sqlite_master where type='trigger' and tbl_name=? and sql is not null", (table,))]
+    trig = [r[0] for r in con.execute("select sql from sqlite_master where type='trigger' and tbl_name=? collate nocase and sql is not null", (table,))]
     views = [(r[0], r[1]) for r in con.execute("select name, sql from sqlite_master where type='view' and sql is not null")]
     vnames = {n.lower() for n, _ in views}
     other = []

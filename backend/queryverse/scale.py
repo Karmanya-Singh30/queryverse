@@ -94,6 +94,8 @@ def _grow(path, table, cols, lo, stride, cur, k, deadline, psz_cap):
             for c in range(cur, k):
                 w.execute(f"insert into {t}({cl}) select {sl} from {t} where rowid between ? and ?", (c * stride, lo, lo + stride - 1))
             w.execute("commit")
+        except OverflowError as e:
+            raise Rejected("re-keyed rowids would overflow 64 bits") from e
         except S.Error as e:
             if "interrupted" in str(e):
                 raise Rejected(f"scale time budget ({TOTAL_BUDGET_S:.0f}s) exhausted while replicating rows") from e
@@ -110,6 +112,9 @@ def _grow(path, table, cols, lo, stride, cur, k, deadline, psz_cap):
 def _analyze(path, deadline):
     w = S.connect(path, isolation_level=None)
     try:
+        w.setconfig(S.SQLITE_DBCONFIG_DEFENSIVE, True)
+        w.execute("pragma trusted_schema=off")
+        w.execute(f"pragma max_page_count={MAX_BYTES // w.execute('pragma page_size').fetchone()[0]}")
         w.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
         try:
             w.execute("ANALYZE")  # fixed statement, no user text, run without an authorizer
@@ -169,7 +174,7 @@ def run_scale(base, sql, table, factors=(1, 2, 5, 10), change=None, analyze=Fals
         if n == 0:
             raise Rejected(f"table {table} has no rows to replicate")
         stride = hi - lo + 1
-        if hi + (factors[-1] - 1) * stride >= 2**63:
+        if hi + (factors[-1] - 1) * stride >= 2**63 or (factors[-1] - 1) * stride >= 2**63:
             raise Rejected("re-keyed rowids would overflow 64 bits")
         big = factors[-1]
         if n * big > MAX_ROWS or cur_bytes + (big - 1) * tb > MAX_BYTES:
@@ -177,9 +182,7 @@ def run_scale(base, sql, table, factors=(1, 2, 5, 10), change=None, analyze=Fals
                            f"about {(cur_bytes + (big - 1) * tb) >> 20} MB projected")
         out, first_plan, cur = [], None, 1
         for k in factors:
-            if cur < k:
-                if n * k > MAX_ROWS or cur_bytes + (k - cur) * tb > MAX_BYTES:  # re-checked from the real size before each build
-                    raise Rejected(f"factor {k} would exceed the caps ({MAX_ROWS:,} rows, {MAX_BYTES >> 20} MB)")
+            if cur < k:  # caps were checked up front for the largest factor; _grow's page cap is the hard stop
                 step(f"building factor {k}")
                 _grow(path, table, cols, lo, stride, cur, k, t_start + TOTAL_BUDGET_S, MAX_BYTES // psz)
                 cur = k
