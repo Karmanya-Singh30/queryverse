@@ -138,6 +138,7 @@ def test_identifier_quoting(db):
 
 
 def test_duckdb_refuses(db):
+    pytest.importorskip("duckdb")
     d = get_engine("duckdb")
     assert (d.capabilities["whatif_schema"], d.capabilities["whatif_scale"], d.capabilities["whatif_predict"]) == (False, False, True)
     assert E.capabilities["whatif_schema"] and E.capabilities["whatif_scale"] and E.capabilities["whatif_predict"]
