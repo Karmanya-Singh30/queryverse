@@ -12,6 +12,7 @@ Local-first SQL query optimisation lab for SQLite, with DuckDB as an optional se
 - See the plan from `EXPLAIN QUERY PLAN` as a tree, with full scans flagged.
 - **Diagnostics tab:** findings read from the plan (full scans, temp b-trees) and candidate `CREATE INDEX` statements derived from the query text (parsed with sqlglot) and the plan, with the evidence for each. Existing indexes are listed.
 - **Experiments tab:** apply one validated `CREATE INDEX` to a copy and compare before/after: plan, whether the result multiset is the same on this data, index size. An opt-in benchmark (1-50 warm runs, alternating order) reports median/min/max/spread and a verdict that is `before_faster`, `after_faster`, `noisy` or `inconclusive`. Every run is saved to a per-database history you can reopen or delete.
+- **What-If tab:** predict, run on a copy, scale and compare one structured change; see [What-If Laboratory](#what-if-laboratory).
 - **Arena tab:** give the SQL in the editor a set of candidates and see which ones return the same result on this data and which are faster. Candidates are rewrites the tool suggests (`IN` to `EXISTS`, `IN` to `JOIN` on distinct keys, `NOT IN` to `NOT EXISTS`, `DISTINCT` to `GROUP BY`, `OFFSET` to keyset pagination, redundant-predicate removal; each with its risks listed, and kinds that do not apply are listed as not suggested), your own alternative SQL, and optionally one `CREATE INDEX` applied on the copy for chosen candidates. Everything runs on disposable copies. Runs are saved per database and can be downloaded as HTML or JSON.
 
 ## Optimisation Arena
@@ -45,6 +46,35 @@ Screenshots in `docs/screenshots/` (`a4-<width>-*.png` for widths 375, 768 and 1
 ![Arena co-winners, 375](docs/screenshots/a5-375-co-winners.png)
 
 Not tried: a real cold-cache run, other SQLite versions, databases over a few hundred MB, concurrent users.
+
+## What-If Laboratory
+
+The **What-If tab** takes 1 to 10 `SELECT`s and one structured schema change, and answers three questions on a disposable copy: what does the plan reading predict, what happens when the change is applied, and how does that scale. The original database is never written; every change runs on a copy in `qv-exp-*` temp folders.
+
+- **Changes (six, structured, not free SQL):** `create_index`, `drop_index`, `reorder_index`, `drop_column`, `change_type`, `add_constraint` (`not_null`, `unique`, `check`). Run and Compare also accept one `CREATE INDEX` string.
+- **Predict:** static rules over the current plan and the SQL text (for example "the plan may switch from a full scan to an index search"). A prediction is a claim, never a time. Nothing is copied or run.
+- **Run on a copy:** applies the change, runs the workload before and after, compares plans and result rows ("same result on this data", multiset match), reports the dependent objects, size change and warnings, and scores each prediction `held`, `did not hold` or `not testable`.
+- **Scale:** replicates the table's rows at factors 1 to 10 (up to 6 distinct, 1 required as the baseline) and times the query at each. Capped at 2,000,000 rows or 500 MB. Timings are labelled *synthetic: rows replicated, distribution not preserved* and *a guide, not a forecast*; only measured factors are shown, nothing is extrapolated.
+- **Compare:** 2 to 4 changes against the same queries, one row per query, one cell per change.
+- **History and report:** each run is saved under the database's `whatif/history/` and removed with it; a self-contained HTML report (no scripts, no external links) or JSON can be downloaded.
+- **DuckDB:** gets predictions and the rewrite Arena only; no schema changes are applied there.
+- One heavy run at a time (HTTP 429 otherwise). Warm runs only.
+
+### Measured on `samples/shop.db`
+
+Reproduce: `.venv/Scripts/python examples/whatif-shop/measure.py` (starts its own server on port 8123 and a throwaway workspace). Captured output: [`examples/whatif-shop/measured.json`](examples/whatif-shop/measured.json) and the three offline reports next to it. One machine (16 CPUs, Windows, Python 3.12.4, SQLite 3.45.3), one run of the script; the numbers are a record, not a benchmark suite.
+
+Query `select c.id, count(*) n from customers c join orders o on o.customer_id=c.id where c.country='US' group by c.id` (491 rows).
+
+| What | Measured |
+|---|---|
+| Predict (`create index on orders(customer_id)`) | `scan_to_search` and `growth_class`; no milliseconds |
+| Run on a copy, 7 warm runs | scan_to_search held; growth_class not testable; same result on this data; median 18.74 ms before, 2.09 ms after, verdict `after_faster` (ratio of medians 8.97; the after side's spread/median was 0.49) |
+| Scale with the index (5 warm runs each) | 50,000 rows 1.34 ms; 100,000 rows 2.85 ms; 250,000 rows 7.89 ms; 500,000 rows 15.41 ms; all `stable`, no plan flip (analyze off, which is weak evidence) |
+| Compare, 4 changes (5 runs) | index on `orders(customer_id)`: 20.2 to 1.9 ms; index on `orders(customer_id, total)`: 21.3 to 2.0 ms; drop column `orders.status`: plan unchanged, 13.5 to 15.2 ms; index on `customers(country)`: plan changed and the after median was 1611.6 ms against 18.9 ms before. Why that plan is slower was not investigated. |
+| Offline reports (the three saved HTML files, opened in a browser and text-searched) | 0 `<script>`, 0 `src=`, 0 `http(s)://` in each; every compare cell returned the same result on this data |
+| Two heavy scale requests at once | one returned 200, the other 429 |
+| `samples/shop.db` SHA-256 before and after | identical |
 
 ## Run
 
@@ -120,6 +150,8 @@ All under `/api`:
 | `POST /dbs/{id}/arena` | run candidates on copies; body `sql`, `candidates`, optional `index_ddl`, `runs`, `max_rows`, `float_tol` |
 | `GET /dbs/{id}/arena`, `GET`/`DELETE /dbs/{id}/arena/{run}` | arena history list, open, delete |
 | `GET /dbs/{id}/arena/{run}/report?format=html\|json` | downloadable report |
+| `POST /dbs/{id}/whatif/predict`, `.../run`, `.../scale`, `.../compare` | What-If: static predictions (read-only); run a change on a copy; scale; compare 2-4 changes |
+| `GET /dbs/{id}/whatif`, `GET /dbs/{id}/whatif/{run}`, `GET .../{run}/report?format=html\|json` | What-If history, open, offline report |
 
 ## Measured on this machine
 
@@ -142,5 +174,5 @@ Phase 2 UI at 1280 and 375 px, light and dark, in `docs/screenshots/`: Diagnosti
 ## Known limits
 
 - The plan is `EXPLAIN QUERY PLAN` text only. SQLite gives no per-operator row counts or costs, so the UI shows none.
-- SQLite and (optionally) DuckDB. No authentication; bind to localhost. More in [docs/LIMITS.md](docs/LIMITS.md): equivalence is empirical, benchmarks are warm-run, thresholds are untuned.
+- SQLite and (optionally) DuckDB. No authentication; bind to localhost. More in [docs/LIMITS.md](docs/LIMITS.md): same-result checks are empirical, benchmarks are warm-run, thresholds are untuned. What-If limits (rebuild refusals, scale caveats, untested paths) are listed there too.
 - A query that spends a very long time inside one SQLite call cannot be interrupted before it returns; the 10 MB value limit covers the common cases (`zeroblob`, `printf`, `replace`), not every possible one.

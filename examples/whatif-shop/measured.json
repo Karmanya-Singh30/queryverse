@@ -1,0 +1,926 @@
+{
+ "generated_at": "2026-12-17T20:55:15Z",
+ "machine": {
+  "platform": "Windows-11-10.0.26300-SP0",
+  "cpu_count": 16,
+  "python": "3.12.4"
+ },
+ "query": "select c.id, count(*) n from customers c join orders o on o.customer_id=c.id where c.country='US' group by c.id",
+ "change": {
+  "kind": "create_index",
+  "table": "orders",
+  "index": "qv_orders_customer_id",
+  "columns": [
+   "customer_id"
+  ]
+ },
+ "status": {
+  "predict": 200,
+  "run": 200,
+  "scale": 200,
+  "compare": 200,
+  "run_report": 200,
+  "scale_report": 200,
+  "compare_report": 200
+ },
+ "predict": {
+  "badge": "PREDICTION",
+  "per_query": [
+   {
+    "sql": "select c.id, count(*) n from customers c join orders o on o.customer_id=c.id where c.country='US' group by c.id",
+    "predictions": [
+     {
+      "rule": "scan_to_search",
+      "claim": "The plan may switch from a full scan of orders (as o) to an index search.",
+      "basis": "Today's plan scans o in full, and the query compares its column customer_id, the leading column of the new index, in an equality, range or join condition.",
+      "check": {
+       "alias": "o"
+      }
+     },
+     {
+      "rule": "growth_class",
+      "claim": "Work likely grows roughly as n log n as rows grow.",
+      "basis": "Plan sorts without an index (a sort step). Growth class only; no size or time is implied.",
+      "check": {
+       "cls": "n_log_n"
+      }
+     }
+    ]
+   }
+  ],
+  "note": "Static reading of the current plan and the SQL text; nothing was applied or run. Each prediction is a claim to check against a measured workload run, not a result.",
+  "change": {
+   "kind": "create_index",
+   "table": "orders",
+   "index": "qv_orders_customer_id",
+   "columns": [
+    "customer_id"
+   ]
+  },
+  "pairing": "2a5bd94e3557b869966e82f0ded1bfaa5c8ccc0a369303016dbec8b35a757567"
+ },
+ "run": {
+  "kind": "run",
+  "prediction": {
+   "badge": "PREDICTION",
+   "per_query": [
+    {
+     "sql": "select c.id, count(*) n from customers c join orders o on o.customer_id=c.id where c.country='US' group by c.id",
+     "predictions": [
+      {
+       "rule": "scan_to_search",
+       "claim": "The plan may switch from a full scan of orders (as o) to an index search.",
+       "basis": "Today's plan scans o in full, and the query compares its column customer_id, the leading column of the new index, in an equality, range or join condition.",
+       "check": {
+        "alias": "o"
+       }
+      },
+      {
+       "rule": "growth_class",
+       "claim": "Work likely grows roughly as n log n as rows grow.",
+       "basis": "Plan sorts without an index (a sort step). Growth class only; no size or time is implied.",
+       "check": {
+        "cls": "n_log_n"
+       }
+      }
+     ]
+    }
+   ],
+   "note": "Static reading of the current plan and the SQL text; nothing was applied or run. Each prediction is a claim to check against a measured workload run, not a result.",
+   "change": {
+    "kind": "create_index",
+    "table": "orders",
+    "index": "qv_orders_customer_id",
+    "columns": [
+     "customer_id"
+    ]
+   },
+   "pairing": "2a5bd94e3557b869966e82f0ded1bfaa5c8ccc0a369303016dbec8b35a757567"
+  },
+  "measured": {
+   "change": {
+    "kind": "create_index",
+    "spec": {
+     "kind": "create_index",
+     "table": "orders",
+     "index": "qv_orders_customer_id",
+     "columns": [
+      "customer_id"
+     ]
+    },
+    "blocked": null,
+    "before": {
+     "sql": "CREATE TABLE orders(id integer primary key, customer_id integer, total real, status text)",
+     "columns": [
+      {
+       "name": "id",
+       "type": "INTEGER",
+       "notnull": false,
+       "pk": true
+      },
+      {
+       "name": "customer_id",
+       "type": "INTEGER",
+       "notnull": false,
+       "pk": false
+      },
+      {
+       "name": "total",
+       "type": "REAL",
+       "notnull": false,
+       "pk": false
+      },
+      {
+       "name": "status",
+       "type": "TEXT",
+       "notnull": false,
+       "pk": false
+      }
+     ],
+     "indexes": []
+    },
+    "after": {
+     "sql": "CREATE TABLE orders(id integer primary key, customer_id integer, total real, status text)",
+     "columns": [
+      {
+       "name": "id",
+       "type": "INTEGER",
+       "notnull": false,
+       "pk": true
+      },
+      {
+       "name": "customer_id",
+       "type": "INTEGER",
+       "notnull": false,
+       "pk": false
+      },
+      {
+       "name": "total",
+       "type": "REAL",
+       "notnull": false,
+       "pk": false
+      },
+      {
+       "name": "status",
+       "type": "TEXT",
+       "notnull": false,
+       "pk": false
+      }
+     ],
+     "indexes": [
+      {
+       "name": "qv_orders_customer_id",
+       "columns": [
+        "customer_id"
+       ],
+       "unique": false
+      }
+     ]
+    },
+    "size_before": 1318912,
+    "size_after": 1839104,
+    "counts": {},
+    "approximate": false,
+    "dependencies": [],
+    "warnings": []
+   },
+   "queries": [
+    {
+     "sql": "select c.id, count(*) n from customers c join orders o on o.customer_id=c.id where c.country='US' group by c.id",
+     "state": "ok",
+     "error": null,
+     "plan_before": [
+      {
+       "id": 7,
+       "detail": "SCAN o",
+       "children": [],
+       "op": "scan",
+       "full_scan": true
+      },
+      {
+       "id": 9,
+       "detail": "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+       "children": [],
+       "op": "search",
+       "full_scan": false
+      },
+      {
+       "id": 14,
+       "detail": "USE TEMP B-TREE FOR GROUP BY",
+       "children": [],
+       "op": "other",
+       "full_scan": false
+      }
+     ],
+     "plan_after": [
+      {
+       "id": 7,
+       "detail": "SCAN c",
+       "children": [],
+       "op": "scan",
+       "full_scan": true
+      },
+      {
+       "id": 11,
+       "detail": "SEARCH o USING COVERING INDEX qv_orders_customer_id (customer_id=?)",
+       "children": [],
+       "op": "search",
+       "full_scan": false
+      }
+     ],
+     "plan_diff": {
+      "changed": true,
+      "removed": [
+       "SCAN o",
+       "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+       "USE TEMP B-TREE FOR GROUP BY"
+      ],
+      "added": [
+       "SCAN c",
+       "SEARCH o USING COVERING INDEX qv_orders_customer_id (customer_id=?)"
+      ],
+      "full_scans_before": 1,
+      "full_scans_after": 1,
+      "scan_to_search": [
+       "o"
+      ]
+     },
+     "rows_before": 491,
+     "rows_after": 491,
+     "columns_before": [
+      "id",
+      "n"
+     ],
+     "columns_after": [
+      "id",
+      "n"
+     ],
+     "truncated": false,
+     "multiset_equal": true,
+     "result": "same result on this data",
+     "bench": {
+      "label": "warm runs, same process, page cache warm: not a cold-cache or production measurement",
+      "engine": "sqlite",
+      "engine_version": "3.45.3",
+      "sqlite_version": "3.45.3",
+      "runs_requested": 7,
+      "runs_completed": 7,
+      "warmup_runs": 2,
+      "order": "BAABBAABBAABBA",
+      "before": {
+       "runs_ms": [
+        18.5876,
+        18.7066,
+        18.5174,
+        18.741,
+        19.0589,
+        21.4467,
+        21.9144
+       ],
+       "n": 7,
+       "median_ms": 18.741,
+       "min_ms": 18.5174,
+       "max_ms": 21.9144,
+       "spread_ms": 3.397000000000002,
+       "iqr_ms": 1.6056999999999988,
+       "mad_ms": 0.22360000000000113,
+       "stdev_ms": 1.4597471977806884,
+       "spread_over_median": 0.1812603382957154
+      },
+      "after": {
+       "runs_ms": [
+        1.9322,
+        1.9291,
+        2.9449,
+        2.09,
+        2.1081,
+        1.9271,
+        2.2838
+       ],
+       "n": 7,
+       "median_ms": 2.09,
+       "min_ms": 1.9271,
+       "max_ms": 2.9449,
+       "spread_ms": 1.0178,
+       "iqr_ms": 0.26529999999999987,
+       "mad_ms": 0.16089999999999982,
+       "stdev_ms": 0.36449586188780436,
+       "spread_over_median": 0.4869856459330144
+      },
+      "verdict": "after_faster",
+      "ranges_overlap": false,
+      "median_ratio_faster_over_slower": 8.967,
+      "basis": "ratio of medians of warm runs; not a confidence interval"
+     }
+    }
+   ],
+   "engine": "sqlite",
+   "sqlite_version": "3.45.3",
+   "total": {
+    "aggregation": "sum of per-query warm medians",
+    "queries_counted": 1,
+    "before_ms": 18.741,
+    "after_ms": 2.09,
+    "delta_ms": -16.651,
+    "ratio": 0.11152019636091991,
+    "ratio_basis": "after / before (below 1 = faster after the change)"
+   },
+   "counts": {
+    "ok": 1,
+    "breaks": 0,
+    "unavailable": 0,
+    "changed_plan": 1,
+    "rows_differ": 0
+   }
+  },
+  "scorecard": {
+   "badge": "PREDICTION SCORECARD",
+   "per_query": [
+    {
+     "sql": "select c.id, count(*) n from customers c join orders o on o.customer_id=c.id where c.country='US' group by c.id",
+     "outcomes": [
+      {
+       "rule": "scan_to_search",
+       "predicted": "The plan may switch from a full scan of orders (as o) to an index search.",
+       "observed": "held",
+       "detail": "o went from scan to search"
+      },
+      {
+       "rule": "growth_class",
+       "predicted": "Work likely grows roughly as n log n as rows grow.",
+       "observed": "not testable",
+       "detail": "growth over table size is not observable in one workload run"
+      }
+     ]
+    }
+   ],
+   "counts": {
+    "held": 1,
+    "not_held": 0,
+    "not_testable": 1
+   }
+  },
+  "scorecard_note": null,
+  "saved": true,
+  "whatif_id": "ad7dccee801b4c15b980a75786a828b4"
+ },
+ "scale": {
+  "kind": "scale",
+  "synthetic": true,
+  "note": "synthetic: rows replicated, distribution not preserved",
+  "caveat": "a guide, not a forecast",
+  "table": "orders",
+  "sql": "select c.id, count(*) n from customers c join orders o on o.customer_id=c.id where c.country='US' group by c.id",
+  "change": {
+   "kind": "create_index",
+   "table": "orders",
+   "index": "qv_orders_customer_id",
+   "columns": [
+    "customer_id"
+   ]
+  },
+  "analyze": false,
+  "base_rows": 50000,
+  "runs": 5,
+  "timing": "warm median of the query per measured factor (page cache warm, same process)",
+  "factors": [
+   {
+    "factor": 1,
+    "rows": 50000,
+    "db_bytes": 1839104,
+    "analyzed": false,
+    "plan": [
+     "SCAN c",
+     "SEARCH o USING COVERING INDEX qv_orders_customer_id (customer_id=?)"
+    ],
+    "plan_flip": false,
+    "plan_removed": [],
+    "plan_added": [],
+    "full_scans": 1,
+    "median_ms": 1.3404,
+    "min_ms": 1.2966,
+    "max_ms": 1.5257,
+    "runs_completed": 5,
+    "noise": "stable",
+    "timing_note": null
+   },
+   {
+    "factor": 2,
+    "rows": 100000,
+    "db_bytes": 3784704,
+    "analyzed": false,
+    "plan": [
+     "SCAN c",
+     "SEARCH o USING COVERING INDEX qv_orders_customer_id (customer_id=?)"
+    ],
+    "plan_flip": false,
+    "plan_removed": [],
+    "plan_added": [],
+    "full_scans": 1,
+    "median_ms": 2.8461,
+    "min_ms": 2.5694,
+    "max_ms": 3.3721,
+    "runs_completed": 5,
+    "noise": "stable",
+    "timing_note": null
+   },
+   {
+    "factor": 5,
+    "rows": 250000,
+    "db_bytes": 9453568,
+    "analyzed": false,
+    "plan": [
+     "SCAN c",
+     "SEARCH o USING COVERING INDEX qv_orders_customer_id (customer_id=?)"
+    ],
+    "plan_flip": false,
+    "plan_removed": [],
+    "plan_added": [],
+    "full_scans": 1,
+    "median_ms": 7.8946,
+    "min_ms": 6.6256,
+    "max_ms": 8.0137,
+    "runs_completed": 5,
+    "noise": "stable",
+    "timing_note": null
+   },
+   {
+    "factor": 10,
+    "rows": 500000,
+    "db_bytes": 18919424,
+    "analyzed": false,
+    "plan": [
+     "SCAN c",
+     "SEARCH o USING COVERING INDEX qv_orders_customer_id (customer_id=?)"
+    ],
+    "plan_flip": false,
+    "plan_removed": [],
+    "plan_added": [],
+    "full_scans": 1,
+    "median_ms": 15.4055,
+    "min_ms": 12.9999,
+    "max_ms": 17.5557,
+    "runs_completed": 5,
+    "noise": "stable",
+    "timing_note": null
+   }
+  ],
+  "plan_flips": [],
+  "caps": {
+   "max_rows": 2000000,
+   "max_db_mb": 500
+  },
+  "engine": "sqlite",
+  "sqlite_version": "3.45.3",
+  "plan_flip_note": "plan_flip with analyze=false is weak evidence: SQLite chooses plans from stored statistics, not from table size, so a plan that stays put without ANALYZE says little about a real table of that size.",
+  "saved": true,
+  "whatif_id": "1e73a6de92154f77b431ff89316574a0"
+ },
+ "compare": {
+  "kind": "compare",
+  "wording": "'same result on this data' is a multiset match on this data only, not a proof of equivalence. Totals are the sum of per-query warm medians over the queries counted; no ranking beyond those measured medians is claimed.",
+  "aggregation": "sum of per-query warm medians",
+  "engine": "sqlite",
+  "changes": [
+   {
+    "change": {
+     "kind": "create_index",
+     "spec": {
+      "kind": "create_index",
+      "table": "orders",
+      "index": "qv_orders_customer_id",
+      "columns": [
+       "customer_id"
+      ]
+     },
+     "blocked": null,
+     "before": {
+      "sql": "CREATE TABLE orders(id integer primary key, customer_id integer, total real, status text)",
+      "columns": [
+       {
+        "name": "id",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": true
+       },
+       {
+        "name": "customer_id",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": false
+       },
+       {
+        "name": "total",
+        "type": "REAL",
+        "notnull": false,
+        "pk": false
+       },
+       {
+        "name": "status",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+       }
+      ],
+      "indexes": []
+     },
+     "after": {
+      "sql": "CREATE TABLE orders(id integer primary key, customer_id integer, total real, status text)",
+      "columns": [
+       {
+        "name": "id",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": true
+       },
+       {
+        "name": "customer_id",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": false
+       },
+       {
+        "name": "total",
+        "type": "REAL",
+        "notnull": false,
+        "pk": false
+       },
+       {
+        "name": "status",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+       }
+      ],
+      "indexes": [
+       {
+        "name": "qv_orders_customer_id",
+        "columns": [
+         "customer_id"
+        ],
+        "unique": false
+       }
+      ]
+     },
+     "size_before": 1318912,
+     "size_after": 1839104,
+     "counts": {},
+     "approximate": false,
+     "dependencies": [],
+     "warnings": []
+    },
+    "total": {
+     "aggregation": "sum of per-query warm medians",
+     "queries_counted": 1,
+     "before_ms": 20.2141,
+     "after_ms": 1.8636,
+     "delta_ms": -18.350499999999997,
+     "ratio": 0.09219307315190882,
+     "ratio_basis": "after / before (below 1 = faster after the change)"
+    },
+    "counts": {
+     "ok": 1,
+     "breaks": 0,
+     "unavailable": 0,
+     "changed_plan": 1,
+     "rows_differ": 0
+    }
+   },
+   {
+    "change": {
+     "kind": "create_index",
+     "spec": {
+      "kind": "create_index",
+      "table": "customers",
+      "index": "qv_customers_country",
+      "columns": [
+       "country"
+      ]
+     },
+     "blocked": null,
+     "before": {
+      "sql": "CREATE TABLE customers(id integer primary key, name text, country text)",
+      "columns": [
+       {
+        "name": "id",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": true
+       },
+       {
+        "name": "name",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+       },
+       {
+        "name": "country",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+       }
+      ],
+      "indexes": []
+     },
+     "after": {
+      "sql": "CREATE TABLE customers(id integer primary key, name text, country text)",
+      "columns": [
+       {
+        "name": "id",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": true
+       },
+       {
+        "name": "name",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+       },
+       {
+        "name": "country",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+       }
+      ],
+      "indexes": [
+       {
+        "name": "qv_customers_country",
+        "columns": [
+         "country"
+        ],
+        "unique": false
+       }
+      ]
+     },
+     "size_before": 1318912,
+     "size_after": 1343488,
+     "counts": {},
+     "approximate": false,
+     "dependencies": [],
+     "warnings": []
+    },
+    "total": {
+     "aggregation": "sum of per-query warm medians",
+     "queries_counted": 1,
+     "before_ms": 18.9223,
+     "after_ms": 1611.5886,
+     "delta_ms": 1592.6663,
+     "ratio": 85.16874798518151,
+     "ratio_basis": "after / before (below 1 = faster after the change)"
+    },
+    "counts": {
+     "ok": 1,
+     "breaks": 0,
+     "unavailable": 0,
+     "changed_plan": 1,
+     "rows_differ": 0
+    }
+   },
+   {
+    "change": {
+     "kind": "create_index",
+     "spec": {
+      "kind": "create_index",
+      "table": "orders",
+      "index": "qv_orders_cust_total",
+      "columns": [
+       "customer_id",
+       "total"
+      ]
+     },
+     "blocked": null,
+     "before": {
+      "sql": "CREATE TABLE orders(id integer primary key, customer_id integer, total real, status text)",
+      "columns": [
+       {
+        "name": "id",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": true
+       },
+       {
+        "name": "customer_id",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": false
+       },
+       {
+        "name": "total",
+        "type": "REAL",
+        "notnull": false,
+        "pk": false
+       },
+       {
+        "name": "status",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+       }
+      ],
+      "indexes": []
+     },
+     "after": {
+      "sql": "CREATE TABLE orders(id integer primary key, customer_id integer, total real, status text)",
+      "columns": [
+       {
+        "name": "id",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": true
+       },
+       {
+        "name": "customer_id",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": false
+       },
+       {
+        "name": "total",
+        "type": "REAL",
+        "notnull": false,
+        "pk": false
+       },
+       {
+        "name": "status",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+       }
+      ],
+      "indexes": [
+       {
+        "name": "qv_orders_cust_total",
+        "columns": [
+         "customer_id",
+         "total"
+        ],
+        "unique": false
+       }
+      ]
+     },
+     "size_before": 1318912,
+     "size_after": 2293760,
+     "counts": {},
+     "approximate": false,
+     "dependencies": [],
+     "warnings": []
+    },
+    "total": {
+     "aggregation": "sum of per-query warm medians",
+     "queries_counted": 1,
+     "before_ms": 21.3116,
+     "after_ms": 1.9551,
+     "delta_ms": -19.356499999999997,
+     "ratio": 0.0917387713733366,
+     "ratio_basis": "after / before (below 1 = faster after the change)"
+    },
+    "counts": {
+     "ok": 1,
+     "breaks": 0,
+     "unavailable": 0,
+     "changed_plan": 1,
+     "rows_differ": 0
+    }
+   },
+   {
+    "change": {
+     "kind": "drop_column",
+     "spec": {
+      "kind": "drop_column",
+      "table": "orders",
+      "column": "status"
+     },
+     "blocked": null,
+     "before": {
+      "sql": "CREATE TABLE orders(id integer primary key, customer_id integer, total real, status text)",
+      "columns": [
+       {
+        "name": "id",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": true
+       },
+       {
+        "name": "customer_id",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": false
+       },
+       {
+        "name": "total",
+        "type": "REAL",
+        "notnull": false,
+        "pk": false
+       },
+       {
+        "name": "status",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+       }
+      ],
+      "indexes": []
+     },
+     "after": {
+      "sql": "CREATE TABLE orders(id integer primary key, customer_id integer, total real)",
+      "columns": [
+       {
+        "name": "id",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": true
+       },
+       {
+        "name": "customer_id",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": false
+       },
+       {
+        "name": "total",
+        "type": "REAL",
+        "notnull": false,
+        "pk": false
+       }
+      ],
+      "indexes": []
+     },
+     "size_before": 1318912,
+     "size_after": 1318912,
+     "counts": {},
+     "approximate": false,
+     "dependencies": [],
+     "warnings": []
+    },
+    "total": {
+     "aggregation": "sum of per-query warm medians",
+     "queries_counted": 1,
+     "before_ms": 13.5401,
+     "after_ms": 15.2001,
+     "delta_ms": 1.6600000000000001,
+     "ratio": 1.1225987991226063,
+     "ratio_basis": "after / before (below 1 = faster after the change)"
+    },
+    "counts": {
+     "ok": 1,
+     "breaks": 0,
+     "unavailable": 0,
+     "changed_plan": 0,
+     "rows_differ": 0
+    }
+   }
+  ],
+  "matrix": [
+   {
+    "sql": "select c.id, count(*) n from customers c join orders o on o.customer_id=c.id where c.country='US' group by c.id",
+    "cells": [
+     {
+      "state": "ok",
+      "result": "same result on this data",
+      "plan_changed": true,
+      "before": 20.2141,
+      "after": 1.8636
+     },
+     {
+      "state": "ok",
+      "result": "same result on this data",
+      "plan_changed": true,
+      "before": 18.9223,
+      "after": 1611.5886
+     },
+     {
+      "state": "ok",
+      "result": "same result on this data",
+      "plan_changed": true,
+      "before": 21.3116,
+      "after": 1.9551
+     },
+     {
+      "state": "ok",
+      "result": "same result on this data",
+      "plan_changed": false,
+      "before": 13.5401,
+      "after": 15.2001
+     }
+    ]
+   }
+  ],
+  "saved": true,
+  "whatif_id": "d393c86918c049e89e63c856926c8197"
+ },
+ "concurrent_heavy": [
+  [
+   200,
+   null
+  ],
+  [
+   429,
+   "another experiment or arena run is in progress; try again when it finishes"
+  ]
+ ],
+ "shop_db_sha256_before": "0da498198e5731f591a700a2119ee20410b4df473ca15396541127bbfdfbf3db",
+ "shop_db_sha256_after": "0da498198e5731f591a700a2119ee20410b4df473ca15396541127bbfdfbf3db",
+ "original_unchanged": true
+}
