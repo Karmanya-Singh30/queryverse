@@ -5,9 +5,10 @@ import { I, Icon, PlanTree } from "./parts";
 import Diagnostics from "./Diagnostics";
 import Experiments from "./Experiments";
 import Arena from "./Arena";
+import Benchmark from "./Benchmark";
 
-type Tab = "results" | "plan" | "diagnostics" | "experiments" | "arena";
-const TABS: [Tab, string][] = [["results", "Results"], ["plan", "Plan"], ["diagnostics", "Diagnostics"], ["experiments", "Experiments"], ["arena", "Arena"]];
+type Tab = "results" | "plan" | "diagnostics" | "experiments" | "arena" | "benchmark";
+const TABS: [Tab, string][] = [["results", "Results"], ["plan", "Plan"], ["diagnostics", "Diagnostics"], ["experiments", "Experiments"], ["arena", "Arena"], ["benchmark", "Benchmark"]];
 const names = (): Record<string, string> => JSON.parse(localStorage.getItem("qv-names") || "{}");
 const DEFAULT_SQL = "select c.country, count(*) as orders\nfrom orders o join customers c on c.id = o.customer_id\ngroup by c.country;";
 
@@ -79,13 +80,18 @@ export default function App() {
   const [error, setError] = useState("");
   const [importErr, setImportErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [info, setInfo] = useState<api.DbInfo | null>(null);
+  const [engines, setEngines] = useState<string[]>(["sqlite"]);
+  const [engine, setEngine] = useState("sqlite");
   const file = useRef<HTMLInputElement>(null);
 
   const select = useCallback(async (id: string) => {
-    setDb(id); setResult(null); setPlan(null); setError("");
+    setDb(id); setResult(null); setPlan(null); setError(""); setInfo(null);
+    if (id) api.getInfo(id).then(setInfo).catch((e) => setImportErr(e.message));
     try { setTables(id ? await api.getSchema(id) : []); } catch (e) { setImportErr((e as Error).message); }
   }, []);
 
+  useEffect(() => { api.getEngines().then((e) => setEngines(Object.keys(e))).catch(() => {}); }, []);
   useEffect(() => {
     api.listDbs().then((l) => { setDbs(l); if (l[0]) select(l[0]); }).catch((e) => setImportErr(e.message));
   }, [select]);
@@ -99,11 +105,21 @@ export default function App() {
     setBusy(false);
   };
 
+  const duck = info?.engine === "duckdb";
+  const caps = info?.capabilities;
+  const tabs = TABS.filter(([t]) => t !== "benchmark" || duck);
+  const analyzePlan = async () => {
+    if (!db || busy) return;
+    setBusy(true);
+    try { setPlan(await api.getPlan(db, sql, true)); setError(""); } catch (e) { setError((e as Error).message); }
+    setBusy(false);
+  };
+
   const upload = async (f?: File) => {
     if (!f) return;
     setImportErr("");
     try {
-      const { id } = await api.importDb(f);
+      const { id } = await api.importDb(f, engine);
       localStorage.setItem("qv-names", JSON.stringify({ ...names(), [id]: f.name }));
       setDbs(await api.listDbs());
       await select(id);
@@ -124,10 +140,19 @@ export default function App() {
               {dbs.map((d) => <option key={d} value={d}>{names()[d] ?? d}</option>)}
             </select>
           </label>
-          <button type="button" onClick={() => file.current?.click()}><Icon d={I.file} /> Import SQLite or CSV</button>
-          <input ref={file} type="file" accept=".db,.sqlite,.sqlite3,.csv" hidden onChange={(e) => upload(e.target.files?.[0])} />
+          {engines.includes("duckdb") && (
+            <label>Engine for new imports
+              <select value={engine} onChange={(e) => setEngine(e.target.value)}>
+                <option value="sqlite">SQLite (default)</option>
+                <option value="duckdb">DuckDB</option>
+              </select>
+            </label>
+          )}
+          <button type="button" onClick={() => file.current?.click()}><Icon d={I.file} /> {engine === "duckdb" ? "Import DuckDB, Parquet or CSV" : "Import SQLite or CSV"}</button>
+          <input ref={file} type="file" accept={engine === "duckdb" ? ".duckdb,.parquet,.csv" : ".db,.sqlite,.sqlite3,.csv"} hidden onChange={(e) => upload(e.target.files?.[0])} />
           {importErr && <p className="err" role="alert">{importErr}</p>}
         </div>
+        {info && <p className="muted">Engine: <span className="badge" title={`This database runs on ${duck ? "DuckDB" : "SQLite"}`}>{duck ? "DuckDB" : "SQLite"}</span></p>}
         {tables.length ? <SchemaTree tables={tables} /> : <p className="empty">Import a database to see its tables. The original file is never modified; a copy is stored in the workspace.</p>}
       </aside>
 
@@ -148,9 +173,9 @@ export default function App() {
 
         <section className="out" aria-label="Output">
           <div role="tablist" aria-label="Output">
-            {TABS.map(([t, label], i) => (
+            {tabs.map(([t, label], i) => (
               <button key={t} role="tab" aria-selected={tab === t} tabIndex={tab === t ? 0 : -1} onClick={() => setTab(t)}
-                onKeyDown={(e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { const n = (i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length; setTab(TABS[n][0]); e.currentTarget.parentElement?.querySelectorAll<HTMLElement>("[role=tab]")[n]?.focus(); } }}>{label}</button>
+                onKeyDown={(e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { const n = (i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length; setTab(tabs[n][0]); e.currentTarget.parentElement?.querySelectorAll<HTMLElement>("[role=tab]")[n]?.focus(); } }}>{label}</button>
             ))}
           </div>
           <div role="tabpanel" className="panel">
@@ -158,12 +183,18 @@ export default function App() {
             {tab === "plan" && (plan ? (
               <>
                 <PlanTree nodes={plan} />
-                <p className="foot">SQLite plan text only. Per-step row counts and costs are not available from SQLite here.</p>
+                {duck ? (
+                  <div className="bar">
+                    <button type="button" onClick={analyzePlan} disabled={busy}>Analyze (runs the query on a copy)</button>
+                    <span className="muted">Estimated rows are shown by default; Analyze adds actual rows, rows scanned and time per step.</span>
+                  </div>
+                ) : <p className="foot">SQLite plan text only. Per-step row counts and costs are not available from SQLite here.</p>}
               </>
-            ) : <p className="empty">{error ? "No plan: the query was rejected. Fix the error above." : "Run a query to see how SQLite will execute it."}</p>)}
-            <div hidden={tab !== "diagnostics"}><Diagnostics key={db} db={db} sql={sql} timeout={timeout} onTry={(d) => { setDdl(d); setTab("experiments"); }} /></div>
-            <div hidden={tab !== "experiments"}><Experiments db={db} sql={sql} ddl={ddl} setDdl={setDdl} timeout={timeout} /></div>
-            <div hidden={tab !== "arena"}><Arena db={db} sql={sql} ddl={ddl} setDdl={setDdl} timeout={timeout} maxRows={maxRows} /></div>
+            ) : <p className="empty">{error ? "No plan: the query was rejected. Fix the error above." : `Run a query to see how ${duck ? "DuckDB" : "SQLite"} will execute it.`}</p>)}
+            <div hidden={tab !== "diagnostics"}><Diagnostics key={db} db={db} duck={duck} sql={sql} timeout={timeout} onTry={(d) => { setDdl(d); setTab("experiments"); }} /></div>
+            <div hidden={tab !== "experiments"}>{caps && !caps.index_experiments ? <p className="empty">Index experiments are not supported on DuckDB. Use the Arena to compare query rewrites instead.</p> : <Experiments db={db} sql={sql} ddl={ddl} setDdl={setDdl} timeout={timeout} />}</div>
+            <div hidden={tab !== "arena"}><Arena db={db} sql={sql} ddl={ddl} setDdl={setDdl} timeout={timeout} maxRows={maxRows} indexOk={!caps || caps.index_experiments} /></div>
+            {duck && <div hidden={tab !== "benchmark"}><Benchmark db={db} sql={sql} timeout={timeout} /></div>}
           </div>
         </section>
       </main>

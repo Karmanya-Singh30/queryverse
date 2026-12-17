@@ -202,7 +202,7 @@ function Result({ run, db, runId, note }: { run: ArenaRun; db: string; runId?: s
   );
 }
 
-export default function Arena({ db, sql, ddl, setDdl, timeout, maxRows }: { db: string; sql: string; ddl: string; setDdl: (s: string) => void; timeout: number; maxRows: number }) {
+export default function Arena({ db, sql, ddl, setDdl, timeout, maxRows, indexOk }: { db: string; sql: string; ddl: string; setDdl: (s: string) => void; timeout: number; maxRows: number; indexOk: boolean }) {
   const [rw, setRw] = useState<Rewrites | null>(null);
   const [inc, setInc] = useState<Set<string>>(new Set());
   const [users, setUsers] = useState<User[]>([]);
@@ -253,10 +253,10 @@ export default function Arena({ db, sql, ddl, setDdl, timeout, maxRows }: { db: 
     if (!cands.length) { setErr("Include a suggested rewrite or add an alternative first."); return; }
     const empty = users.findIndex((u) => !u.sql.trim());
     if (empty >= 0) { setErr(`Alternative ${empty + 1} has no SQL. Fill it in or remove it.`); return; }
-    if (cands.some((c) => c.with_index) && !ddl.trim()) { setErr("A candidate is set to run with the index, but no index is entered. Add one CREATE INDEX statement or untick the option."); return; }
+    if (indexOk && cands.some((c) => c.with_index) && !ddl.trim()) { setErr("A candidate is set to run with the index, but no index is entered. Add one CREATE INDEX statement or untick the option."); return; }
     setBusy(true); setErr("");
     try {
-      const r = await api.runArena(db, { sql, candidates: cands, index_ddl: ddl.trim() || null, timeout, max_rows: maxRows, runs: n, float_tol: t });
+      const r = await api.runArena(db, { sql, candidates: cands, index_ddl: indexOk ? ddl.trim() || null : null, timeout, max_rows: maxRows, runs: n, float_tol: t });
       setShown({ run: r, id: r.arena_id }); await load();
     } catch (x) { setErr((x as Error).message); }
     setBusy(false);
@@ -297,7 +297,7 @@ export default function Arena({ db, sql, ddl, setDdl, timeout, maxRows }: { db: 
                   <pre>{a.sql}</pre>
                   <p className="muted">{a.equivalence_claim}</p>
                   <details><summary>Risks ({a.risks.length})</summary><ul className="why">{a.risks.map((r, i) => <li key={i}><span className="muted">{r.area}:</span> {r.note}</li>)}</ul></details>
-                  <label className="check"><input type="checkbox" checked={idx.has(a.id)} disabled={locked} onChange={() => toggleIdx(a.id)} /><span>Run on the copy with this index</span></label>
+                  {indexOk && <label className="check"><input type="checkbox" checked={idx.has(a.id)} disabled={locked} onChange={() => toggleIdx(a.id)} /><span>Run on the copy with this index</span></label>}
                 </li>
               ))}
             </ul>
@@ -314,15 +314,17 @@ export default function Arena({ db, sql, ddl, setDdl, timeout, maxRows }: { db: 
             <label>Label {i + 1} (up to {MAX_LABEL} characters)<input type="text" maxLength={MAX_LABEL} value={u.label} disabled={locked} onChange={(e) => setUser(u.key, { label: e.target.value })} /></label>
             <label>SQL {i + 1}<textarea spellCheck={false} rows={3} value={u.sql} disabled={locked} onChange={(e) => setUser(u.key, { sql: e.target.value })} /></label>
             <div className="bar">
-              <label className="check"><input type="checkbox" checked={idx.has(`u${u.key}`)} disabled={locked} onChange={() => toggleIdx(`u${u.key}`)} /><span>Run on the copy with this index</span></label>
+              {indexOk && <label className="check"><input type="checkbox" checked={idx.has(`u${u.key}`)} disabled={locked} onChange={() => toggleIdx(`u${u.key}`)} /><span>Run on the copy with this index</span></label>}
               <button type="button" disabled={locked} onClick={() => setUsers((x) => x.filter((y) => y.key !== u.key))} aria-label={`Remove alternative ${i + 1}`}>Remove</button>
             </div>
           </div>
         ))}
         <div className="bar"><button type="button" onClick={addUser} disabled={!db || locked || full}>Add alternative</button></div>
 
+        {indexOk ? (<>
         <label htmlFor="a-ddl">Index to try (optional, one CREATE INDEX)</label>
         <textarea id="a-ddl" spellCheck={false} value={ddl} rows={2} disabled={locked} onChange={(e) => setDdl(e.target.value)} placeholder='CREATE INDEX "idx_orders_customer" ON "orders" ("customer_id")' />
+        </>) : <p className="muted">Index experiments are not supported on DuckDB, so the arena compares query rewrites only.</p>}
 
         <div className="bar">
           <label className="inline">Benchmark runs (1–50, blank = off)<input type="number" min={1} max={50} value={runs} disabled={locked} onChange={(e) => setRuns(e.target.value)} /></label>

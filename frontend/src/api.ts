@@ -1,7 +1,7 @@
 export type Column = { name: string; type: string; pk: boolean };
 export type Table = { table: string; columns: Column[]; indexes: string[]; rows: number };
 export type QueryResult = { columns: string[]; rows: unknown[][]; truncated: boolean; ms: number };
-export type PlanNode = { id: number; detail: string; op: string; full_scan: boolean; children: PlanNode[] };
+export type PlanNode = { id: number; detail: string; op: string; full_scan: boolean; children: PlanNode[]; est_rows?: number | null; actual_rows?: number | null; rows_scanned?: number | null; time?: number | null };
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, init);
@@ -19,10 +19,17 @@ const post = (body: unknown): RequestInit => ({ method: "POST", headers: { "Cont
 export const listDbs = () => call<string[]>("/api/dbs");
 export const getSchema = (id: string) => call<Table[]>(`/api/dbs/${id}/schema`);
 export const runQuery = (id: string, sql: string, timeout: number, max_rows: number) => call<QueryResult>(`/api/dbs/${id}/query`, post({ sql, timeout, max_rows }));
-export const getPlan = (id: string, sql: string) => call<PlanNode[]>(`/api/dbs/${id}/plan`, post({ sql }));
-export const importDb = (file: File) => {
+export const getPlan = (id: string, sql: string, analyze = false) => call<PlanNode[]>(`/api/dbs/${id}/plan${analyze ? "?analyze=true" : ""}`, post({ sql }));
+export type Caps = { indexes: boolean; explain_analyze: boolean; index_experiments: boolean; candidates: boolean; rewrites: boolean; schema: boolean };
+export type DbInfo = { engine: string; capabilities: Caps };
+export const getEngines = () => call<Record<string, Caps>>("/api/engines");
+export const getInfo = (id: string) => call<DbInfo>(`/api/dbs/${id}/info`);
+export type DuckBench = { engine: string; runs_ms: number[]; n: number; median_ms: number; min_ms: number; max_ms: number; spread_ms: number; runs_completed: number; warmup_runs: number; threads: number; variance_note: string; noise: string; note: string };
+export const runBenchmark = (id: string, sql: string, timeout: number, runs: number) => call<DuckBench>(`/api/dbs/${id}/benchmark`, post({ sql, timeout, runs }));
+export const importDb = (file: File, engine = "sqlite") => {
   const f = new FormData();
   f.append("file", file);
+  f.append("engine", engine);
   return call<{ id: string }>("/api/dbs", { method: "POST", body: f });
 };
 
@@ -43,7 +50,7 @@ export type Experiment = {
 };
 export type HistoryItem = { id: string; ts: string; sql: string; index: Experiment["index"]; rows_before: number; rows_after: number; multiset_equal: boolean | null; rankable: boolean; truncated: boolean; size: Size; bench_verdict?: string };
 
-export const diagnose = (id: string, sql: string, timeout: number) => call<{ findings: Finding[]; indexes: IndexInfo[] }>(`/api/dbs/${id}/diagnose`, post({ sql, timeout }));
+export const diagnose = (id: string, sql: string, timeout: number, analyze = false) => call<{ findings: Finding[]; indexes: IndexInfo[] }>(`/api/dbs/${id}/diagnose${analyze ? "?analyze=true" : ""}`, post({ sql, timeout }));
 export const candidates = (id: string, sql: string, timeout: number) => call<{ candidates: Candidate[] }>(`/api/dbs/${id}/candidates`, post({ sql, timeout }));
 export const runExperiment = (id: string, sql: string, ddl: string, timeout: number, runs: number | null) =>
   call<Experiment>(`/api/dbs/${id}/experiment`, post({ sql, ddl, timeout, ...(runs ? { runs } : {}) }));

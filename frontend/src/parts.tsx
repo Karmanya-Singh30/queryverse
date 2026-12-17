@@ -12,6 +12,11 @@ export function PlanTree({ nodes, other }: { nodes: PlanNode[]; other?: Set<stri
         <li key={n.id}>
           <div className="step">
             <code>{n.detail}</code>
+            {(n.est_rows != null || n.actual_rows != null || n.rows_scanned != null || n.time != null) && (
+              <span className="muted num">
+                {[n.est_rows != null && `est ${n.est_rows.toLocaleString()} rows`, n.actual_rows != null && `actual ${n.actual_rows.toLocaleString()} rows`, n.rows_scanned != null && `${n.rows_scanned.toLocaleString()} scanned`, n.time != null && `${(n.time * 1000).toFixed(2)} ms`].filter(Boolean).join(", ")}
+              </span>
+            )}
             {n.full_scan && <span className="flag"><Icon d={I.warn} /> Full scan</span>}
             {other && !other.has(n.detail) && <span className="chg">Changed</span>}
           </div>

@@ -3,11 +3,12 @@ import * as api from "./api";
 import type { Candidate, Finding, IndexInfo } from "./api";
 import { I, Icon } from "./parts";
 
-const KIND: Record<string, string> = { full_scan: "Full table scan", index_not_covering: "Index used, not covering", temp_btree: "Temporary sort or group structure" };
+const KIND: Record<string, string> = { full_scan: "Full table scan", index_not_covering: "Index used, not covering", temp_btree: "Temporary sort or group structure", filtered_seq_scan: "Filtered scan reads many rows", cardinality_gap: "Row estimate far from actual", hash_build_larger: "Hash join builds on the larger side", sort_without_limit: "Large sort without LIMIT", cross_product: "Cross product" };
 
 type Data = { findings: Finding[]; indexes: IndexInfo[]; candidates: Candidate[] };
 
-export default function Diagnostics({ db, sql, timeout, onTry }: { db: string; sql: string; timeout: number; onTry: (ddl: string) => void }) {
+export default function Diagnostics({ db, sql, timeout, onTry, duck }: { db: string; sql: string; timeout: number; onTry: (ddl: string) => void; duck: boolean }) {
+  const [analyze, setAnalyze] = useState(false);
   const [data, setData] = useState<Data | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -17,7 +18,7 @@ export default function Diagnostics({ db, sql, timeout, onTry }: { db: string; s
     if (!db || busy) return;
     setBusy(true); setErr("");
     try {
-      const [d, c] = await Promise.all([api.diagnose(db, sql, timeout), api.candidates(db, sql, timeout)]);
+      const [d, c] = await Promise.all([api.diagnose(db, sql, timeout, duck && analyze), duck ? Promise.resolve({ candidates: [] as Candidate[] }) : api.candidates(db, sql, timeout)]);
       setData({ findings: d.findings, indexes: d.indexes, candidates: c.candidates });
     } catch (e) { setData(null); setErr((e as Error).message); }
     setBusy(false);
@@ -29,7 +30,8 @@ export default function Diagnostics({ db, sql, timeout, onTry }: { db: string; s
         <button type="button" className="primary" onClick={run} disabled={!db}>
           {busy ? <span className="spin" aria-hidden="true" /> : <Icon d={I.play} />} Diagnose query
         </button>
-        <span className="muted">Reads the plan and the query text. SQLite gives no cost numbers, so nothing here is a cost estimate.</span>
+        {duck && <label className="check"><input type="checkbox" checked={analyze} onChange={(e) => setAnalyze(e.target.checked)} /><span>Run the query to get actual row counts (on a copy)</span></label>}
+        <span className="muted">{duck ? "Reads the DuckDB plan. Row counts are estimates unless you tick the box above." : "Reads the plan and the query text. SQLite gives no cost numbers, so nothing here is a cost estimate."}</span>
       </div>
       {err && <p className="err" role="alert">{err} Fix the SQL in the editor and diagnose again.</p>}
       {!data && !err && <p className="empty">{db ? "Diagnose the query in the editor to see slow spots and index ideas." : "Choose or import a database first."}</p>}
@@ -40,17 +42,17 @@ export default function Diagnostics({ db, sql, timeout, onTry }: { db: string; s
             {data.findings.length ? (
               <ul className="rows">
                 {data.findings.map((f) => (
-                  <li key={f.node}>
+                  <li key={`${f.kind}-${f.node}`}>
                     <span className="flag"><Icon d={I.warn} /> {KIND[f.kind] ?? f.kind}</span>
                     <code>{f.evidence}</code>
                     {f.table && <span className="muted">table {f.table}</span>}
                   </li>
                 ))}
               </ul>
-            ) : <p className="empty">No findings. The plan shows no full scan, no non-covering index and no temporary structure.</p>}
+            ) : <p className="empty">{duck ? "No findings for this plan." : "No findings. The plan shows no full scan, no non-covering index and no temporary structure."}</p>}
           </section>
 
-          <section aria-labelledby="h-cand">
+          {!duck && <section aria-labelledby="h-cand">
             <h2 id="h-cand">Candidate indexes <span className="num muted">{data.candidates.length}</span></h2>
             {data.candidates.length ? (
               <ul className="rows">
@@ -66,9 +68,9 @@ export default function Diagnostics({ db, sql, timeout, onTry }: { db: string; s
                 ))}
               </ul>
             ) : <p className="empty">No index suggested for this query.</p>}
-          </section>
+          </section>}
 
-          <section aria-labelledby="h-idx">
+          {!duck && <section aria-labelledby="h-idx">
             <h2 id="h-idx">Existing indexes <span className="num muted">{data.indexes.length}</span></h2>
             {data.indexes.length ? (
               <div className="scroll"><table>
@@ -78,7 +80,8 @@ export default function Diagnostics({ db, sql, timeout, onTry }: { db: string; s
                 ))}</tbody>
               </table></div>
             ) : <p className="empty">This database has no indexes yet.</p>}
-          </section>
+          </section>}
+          {duck && <p className="muted">Index suggestions are not supported on DuckDB.</p>}
         </>
       )}
     </div>

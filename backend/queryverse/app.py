@@ -67,6 +67,24 @@ def dbs():
     return ws.list()
 
 
+@app.get("/api/engines")
+def engines():
+    """Engines this build can use (duckdb only when its package imports) with their capabilities."""
+    out = {}
+    for n in ("sqlite", "duckdb"):
+        try:
+            out[n] = get_engine(n).capabilities
+        except Exception:
+            pass
+    return out
+
+
+@app.get("/api/dbs/{id_}/info")
+def db_info(id_: str):
+    n = _eng(id_)
+    return {"engine": n, "capabilities": get_engine(n).capabilities}
+
+
 @app.post("/api/dbs")
 async def upload(file: UploadFile, engine: str = Form("sqlite")):  # uploaded copy is a temp file, deleted after import
     name = (file.filename or "").lower()

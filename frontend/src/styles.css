@@ -141,3 +141,5 @@ button.danger { color: var(--err); border-color: var(--err); }
   .lb td { border: 0; padding: 2px 8px; text-align: left !important; max-width: none !important; }
   .lb td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
 }
+.badge { display: inline-block; padding: 0 6px; border: 1px solid var(--line, currentColor); border-radius: 4px; font-size: 12px; }
+.bar label.check { display: flex; gap: 8px; align-items: center; }
