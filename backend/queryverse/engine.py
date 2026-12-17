@@ -37,7 +37,7 @@ class Engine:
 
 class SqliteEngine(Engine):
     name = "sqlite"
-    capabilities = {"indexes": True, "explain_analyze": False, "index_experiments": True, "candidates": True, "rewrites": True, "schema": True}
+    capabilities = {"indexes": True, "explain_analyze": False, "index_experiments": True, "candidates": True, "rewrites": True, "schema": True, "whatif_schema": True, "whatif_scale": True, "whatif_predict": True}
     Error = sqlite3.Error
 
     @property
