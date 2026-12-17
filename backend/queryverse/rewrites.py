@@ -36,6 +36,14 @@ def parse(sql: str) -> exp.Select:
     return t
 
 
+_NOARG_TIME = re.compile(r"\b(date|time|datetime|julianday|unixepoch|strftime\s*\(\s*'[^']*'\s*\)|)\s*\(\s*\)|\b(strftime)\s*\(\s*'[^']*'\s*\)", re.I)
+
+
+def _time_now(sql: str) -> set:
+    """date(), time(), datetime(), julianday(), unixepoch() and one-argument strftime() read the clock."""
+    return {(m.group(1) or m.group(2)).lower().split("(")[0].strip() + "()" for m in _NOARG_TIME.finditer(sql) if (m.group(1) or m.group(2))}
+
+
 def nondeterministic(sql: str) -> list[str]:
     """Names of nondeterministic functions/literals found. Parse failure falls back to a conservative text scan."""
     try:
@@ -43,8 +51,8 @@ def nondeterministic(sql: str) -> list[str]:
     except SqlglotError:
         t = None
     if t is None:
-        return sorted({m.group(0).lower() for m in _NONDET_RE.finditer(sql)})
-    found = set()
+        return sorted({m.group(0).lower() for m in _NONDET_RE.finditer(sql)} | _time_now(sql))
+    found = _time_now(sql) | ({"'now'"} if re.search(r"'now'", sql, re.I) else set())
     for n in t.walk():
         if isinstance(n, exp.Func):
             name = (n.name if isinstance(n, exp.Anonymous) else n.sql_name()).lower()

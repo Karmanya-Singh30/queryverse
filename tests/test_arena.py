@@ -163,3 +163,15 @@ def test_report_fields(con):
 def test_limits_are_clamped(con):
     r = go(con, "select 1", ["select 1"], timeout=1e9, max_rows=10**9)
     assert r["limits"]["timeout_s"] <= 30 and r["limits"]["max_rows"] <= 10000
+
+
+def test_review_fixes():
+    from queryverse import rewrites
+    assert arena._has_order("select a from t union select a from u order by a")[0]
+    nd = rewrites.nondeterministic("select date(), datetime(), strftime('%Y'), date('now') from t")
+    assert {"date()", "datetime()", "strftime()", "'now'"} <= set(nd)
+    assert arena._sig(0) is None and arena._sig(1e-9) == 10
+    big = {"rows": [(123456789.0,)], "columns": ["x"], "truncated": False}
+    near = {"rows": [(123456789.4,)], "columns": ["x"], "truncated": False}
+    assert arena.compare(big, near, False, [], 1e-9)["verdict"] == arena.DIFFERENT
+    assert arena.compare(big, near, False, [], 0)["verdict"] == arena.DIFFERENT

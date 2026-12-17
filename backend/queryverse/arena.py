@@ -51,8 +51,8 @@ def _has_order(sql: str) -> tuple[bool, bool]:
         t = sqlglot.parse_one(sql, read="sqlite")
     except SqlglotError:
         return True, False
-    order = isinstance(t, exp.Select) and bool(t.args.get("order"))
-    return order, isinstance(t, exp.Select) and bool(t.args.get("limit")) and not order
+    order = bool(t.args.get("order"))  # also UNION/EXCEPT/INTERSECT roots, which are not exp.Select
+    return order, bool(t.args.get("limit")) and not order
 
 
 def _complexity(sql: str) -> dict:
@@ -81,6 +81,11 @@ def _walk(ns):
         yield from _walk(n["children"])
 
 
+def _sig(tol: float) -> int | None:
+    """Significant digits that float_tol maps to (one more than -log10 tol, so a difference above tol is never hidden); None = exact only."""
+    return None if tol <= 0 else min(17, max(1, math.ceil(-math.log10(tol)) + 1))
+
+
 def _rounded(rows, sig=9):
     """Float values rounded to `sig` significant digits (bucketed, so values straddling a rounding edge can read as different: conservative)."""
     return Counter(tuple((type(v).__name__, float(f"{v:.{sig}g}") if isinstance(v, float) and math.isfinite(v) else (repr(v) if isinstance(v, float) else v)) for v in r)
@@ -91,12 +96,12 @@ def _sample(rows) -> list:
     return [[_json_safe(v) if not isinstance(v, str) else v[:SAMPLE_CHARS] for v in r] for r in rows[:SAMPLE_ROWS]]
 
 
-def compare(orig: dict, cand: dict, ordered: bool, nondet: list[str], tol=FLOAT_TOL) -> dict:
+def compare(orig: dict, cand: dict, ordered: bool, nondet: list[str], tol=FLOAT_TOL, cand_ordered=True) -> dict:
     """Explicit rules, in order:
     1 truncated or nondeterministic on either side -> not comparable
     2 different column count -> different
     3 exact type-strict multiset equal: same on this data (if the original has ORDER BY, the row sequence must match too, else order_differs)
-    4 else, if floats are present, multiset after rounding floats to ~9 significant digits equal -> same within float tolerance
+    4 else, if floats are present and tol > 0, multiset after rounding floats to the digits float_tol maps to equal -> same within float tolerance
     5 else different (with a bounded sample of the rows that differ)."""
     if orig["truncated"] or cand["truncated"]:
         return {"verdict": NOT_COMPARABLE, "reason": "result truncated at max_rows; equality was not checked"}
@@ -105,14 +110,19 @@ def compare(orig: dict, cand: dict, ordered: bool, nondet: list[str], tol=FLOAT_
     if len(orig["columns"]) != len(cand["columns"]):
         return {"verdict": DIFFERENT, "reason": f"column count differs ({len(orig['columns'])} vs {len(cand['columns'])})"}
     mo, mc = _multiset(orig["rows"]), _multiset(cand["rows"])
+    sig = _sig(tol)
     if mo == mc:
+        if ordered and not cand_ordered:
+            return {"verdict": ORDER_DIFFERS, "reason": "the original has ORDER BY but the candidate has none: its row order is not guaranteed even if it matched here"}
         if ordered and [tuple(map(repr, r)) for r in orig["rows"]] != [tuple(map(repr, r)) for r in cand["rows"]]:
             return {"verdict": ORDER_DIFFERS, "reason": "same multiset, different row order (original has ORDER BY)"}
         return {"verdict": SAME, "reason": "result multisets are exactly equal" + (" and in the same order" if ordered else "; order not compared (no ORDER BY)")}
-    if any(isinstance(v, float) for r in (*orig["rows"], *cand["rows"]) for v in r) and _rounded(orig["rows"]) == _rounded(cand["rows"]):
-        if ordered and [_rounded([r]) for r in orig["rows"]] != [_rounded([r]) for r in cand["rows"]]:
+    if sig and any(isinstance(v, float) for r in (*orig["rows"], *cand["rows"]) for v in r) and _rounded(orig["rows"], sig) == _rounded(cand["rows"], sig):
+        if ordered and not cand_ordered:
+            return {"verdict": ORDER_DIFFERS, "reason": "the original has ORDER BY but the candidate has none"}
+        if ordered and [_rounded([r], sig) for r in orig["rows"]] != [_rounded([r], sig) for r in cand["rows"]]:
             return {"verdict": ORDER_DIFFERS, "reason": "same multiset within float tolerance, different row order (original has ORDER BY)"}
-        return {"verdict": SAME_TOL, "reason": "equal after rounding floats to 9 significant digits", "float_tolerance_used": True, "tolerance": tol}
+        return {"verdict": SAME_TOL, "reason": f"equal after rounding floats to {sig} significant digits (float_tol={tol})", "float_tolerance_used": True, "tolerance": tol}
     return {"verdict": DIFFERENT, "reason": f"{len(orig['rows'])} rows vs {len(cand['rows'])} rows; multisets differ",
             "only_in_original": _sample(list((mo - mc).elements())), "only_in_candidate": _sample(list((mc - mo).elements()))}
 
@@ -235,7 +245,7 @@ def arena(base: sqlite3.Connection, sql: str, candidates: list, index_ddl: str |
                 c["rows"], c["truncated"], c["columns"], c["ms_first_run"] = len(res["rows"]), res["truncated"], res["columns"], res["ms"]
                 c["plan_diff"] = _plan_diff(plan_o, c["plan"])
                 nd = sorted(set(nd_orig) | set(rewrites.nondeterministic(c["sql"])))
-                c["comparison"] = compare(res_o, res, ordered, nd, float_tol)
+                c["comparison"] = compare(res_o, res, ordered, nd, float_tol, _has_order(c["sql"])[0])
             except Rejected as e:
                 c["error"] = str(e)
                 c["comparison"] = {"verdict": NOT_COMPARABLE, "reason": f"candidate failed: {e}"}
@@ -257,12 +267,15 @@ def arena(base: sqlite3.Connection, sql: str, candidates: list, index_ddl: str |
             c["tradeoffs"] = _tradeoffs(c, sql, idx_size)
             out_c.append(c)
         ranking = _rank(out_c, runs is not None)
-        winner = next((r for r in ranking if r["rank"] == 1), None)
+        tops = [r for r in ranking if r["rank"] == 1]
+        winner = tops[0] if len(tops) == 1 else None
         return {"original": {"sql": sql, "columns": res_o["columns"], "rows": len(res_o["rows"]), "truncated": res_o["truncated"],
                              "ordered": ordered, "nondeterministic": nd_orig, "plan": plan_o, "ms_first_run": res_o["ms"]},
                 "candidates": out_c, "index": idx, "size": idx_size, "ranking": ranking,
                 "winner": {"label": winner["label"], "id": winner["id"], "reason": winner["reason"]} if winner else None,
-                "winner_note": None if winner else "no candidate is both comparable (same result on this data) and faster by the benchmark's own gates; no winner is declared",
+                "co_winners": [r["label"] for r in tops] if len(tops) > 1 else None,
+                "winner_note": None if winner else (f"tie for rank 1 within {int((bench.MIN_EFFECT - 1) * 100)}%: {', '.join(r['label'] for r in tops)}; each was benchmarked only against the original, not head to head" if tops else
+                                                  "no candidate is both comparable (same result on this data) and faster by the benchmark's own gates; no winner is declared"),
                 "limits": {"timeout_s": timeout, "max_rows": max_rows, "runs": runs, "float_tolerance": float_tol, "total_budget_s": TOTAL_BUDGET_S,
                            "max_candidates": MAX_CANDIDATES},
                 "seeds": {"random": None, "note": "no pseudo-random choices are made; benchmark run order alternates deterministically (see bench.order)"},
