@@ -1,7 +1,7 @@
 import os, tempfile
 from fastapi import FastAPI, HTTPException, UploadFile
-from pydantic import BaseModel
-from . import candidates, diagnose, execsql, ingest, plan
+from pydantic import BaseModel, Field
+from . import candidates, diagnose, execsql, experiment, ingest, plan
 from .workspace import Workspace
 
 MAX_UPLOAD = 200 << 20
@@ -13,6 +13,12 @@ class Q(BaseModel):
     sql: str
     timeout: float = 5.0  # NaN/inf rejected in execsql.check_limits
     max_rows: int = 1000
+
+
+class Exp(Q):
+    max_rows: int = 10000  # equivalence is only checkable when nothing is truncated
+    sql: str = Field(max_length=experiment.MAX_SQL)
+    ddl: str = Field(max_length=experiment.MAX_DDL)  # one CREATE INDEX, from /candidates or user-supplied; validated in experiment.validate_ddl
 
 
 def _con(id_):
@@ -85,3 +91,11 @@ def get_candidates(id_: str, q: Q):
         return candidates.candidates(_con(id_), q.sql, timeout=q.timeout)
     except execsql.Rejected as e:
         raise HTTPException(400, str(e))
+
+
+@app.post("/api/dbs/{id_}/experiment")
+def run_experiment(id_: str, e: Exp):
+    try:
+        return experiment.experiment(_con(id_), e.sql, e.ddl, e.timeout, e.max_rows)
+    except execsql.Rejected as ex:
+        raise HTTPException(400, str(ex))

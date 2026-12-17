@@ -50,7 +50,7 @@ def _json_safe(v):
     return v
 
 
-def run(con: sqlite3.Connection, sql: str, timeout=5.0, max_rows=1000, params=()) -> dict:
+def run(con: sqlite3.Connection, sql: str, timeout=5.0, max_rows=1000, params=(), raw=False) -> dict:
     """`con` should already be read-only; the authorizer is a second wall, not the only one."""
     timeout, max_rows = check_limits(timeout, max_rows)
     if not sql.strip():
@@ -62,5 +62,5 @@ def run(con: sqlite3.Connection, sql: str, timeout=5.0, max_rows=1000, params=()
         cur = con.execute(sql, params)  # sqlite3 refuses multiple statements in one execute
         cols = [d[0] for d in cur.description or []]
         rows = cur.fetchmany(max_rows + 1)
-    return {"columns": cols, "rows": [tuple(_json_safe(v) for v in r) for r in rows[:max_rows]],
+    return {"columns": cols, "rows": [tuple(v if raw else _json_safe(v) for v in r) for r in rows[:max_rows]],
             "truncated": len(rows) > max_rows, "ms": round((time.perf_counter() - t0) * 1000, 2)}
