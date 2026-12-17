@@ -20,6 +20,8 @@ def test_experiment_output_matches_pre_refactor_golden(shop, ws):
     c = con(shop, ws)
     for k, (sql, ddl, m) in CASES.items():
         r = json.loads(json.dumps(experiment.experiment(c, sql, ddl, max_rows=m)))  # golden was captured before the refactor
+        for v in (r, GOLDEN[k]):
+            v.pop("sqlite_version", None); v.pop("size", None)  # machine-specific: sqlite build and dbstat availability differ between hosts
         assert r == GOLDEN[k], k
 
 
