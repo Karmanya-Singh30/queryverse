@@ -2,7 +2,7 @@
 
 Local-first SQLite query optimisation lab. Import a SQLite file or CSV, run read-only queries, read the query plan, get index suggestions, and test an index on a disposable copy before you touch anything. Everything runs on your machine.
 
-**Status: Phase 2.** Done: import, schema browser, safe SELECT execution, plan tree, plan diagnostics, index candidates, index experiments on copies, warm-run benchmark, experiment history. Not yet: rewrite experiments, multi-database comparison, report export. See [docs/LIMITS.md](docs/LIMITS.md) for what the results do and do not mean.
+**Status: Phase 3.** Done: import, schema browser, safe SELECT execution, plan tree, plan diagnostics, index candidates, index experiments on copies, warm-run benchmark, experiment history, and the Optimisation Arena (rewrite suggestions, ranked comparison of candidates on copies, history, HTML/JSON reports). Not yet: multi-database comparison. See [docs/LIMITS.md](docs/LIMITS.md) for what the results do and do not mean.
 
 ## What it does
 
@@ -12,6 +12,39 @@ Local-first SQLite query optimisation lab. Import a SQLite file or CSV, run read
 - See the plan from `EXPLAIN QUERY PLAN` as a tree, with full scans flagged.
 - **Diagnostics tab:** findings read from the plan (full scans, temp b-trees) and candidate `CREATE INDEX` statements derived from the query text (parsed with sqlglot) and the plan, with the evidence for each. Existing indexes are listed.
 - **Experiments tab:** apply one validated `CREATE INDEX` to a copy and compare before/after: plan, whether the result multiset is the same on this data, index size. An opt-in benchmark (1-50 warm runs, alternating order) reports median/min/max/spread and a verdict that is `before_faster`, `after_faster`, `noisy` or `inconclusive`. Every run is saved to a per-database history you can reopen or delete.
+- **Arena tab:** give the SQL in the editor a set of candidates and see which ones return the same result on this data and which are faster. Candidates are rewrites the tool suggests (`IN` to `EXISTS`, `IN` to `JOIN` on distinct keys, `NOT IN` to `NOT EXISTS`, `DISTINCT` to `GROUP BY`, `OFFSET` to keyset pagination, redundant-predicate removal; each with its risks listed, and kinds that do not apply are listed as not suggested), your own alternative SQL, and optionally one `CREATE INDEX` applied on the copy for chosen candidates. Everything runs on disposable copies. Runs are saved per database and can be downloaded as HTML or JSON.
+
+## Optimisation Arena
+
+1. Put a `SELECT` in the editor and open the **Arena** tab. Raise *Max rows* if the original returns more than the cap: a truncated result cannot be compared.
+2. **Suggest rewrites**, tick the ones you want, and/or **Add alternative** with your own SQL (up to 8 candidates in all). To try an index, enter one `CREATE INDEX` and tick *Run on the copy with this index* on the candidates that should get it.
+3. Set benchmark runs (1-50, blank = no benchmark) and **Run arena on a copy** (Ctrl+Enter also works). The whole run has a 120 s budget; only one experiment or arena run executes at a time (a second request gets HTTP 429).
+4. Read the leaderboard, open a candidate for its comparison, risks, plan diff and timing spread, and download the report.
+
+How the result is worded, and why:
+
+- A candidate is **"same result on this data"** when both queries returned the same multiset of rows on this snapshot (`same_within_float_tolerance` if you set a float tolerance). The tool never says "equivalent": it did not prove anything about other data. Other verdicts are `different`, `order_differs` (same rows, different order) and `not_comparable` (for example the result hit the row cap).
+- A candidate gets a **rank only with the benchmark verdict `after_faster`**: it must also be "same on this data", the timing ranges must not overlap and the median ratio must be at least 1.10. Candidates are each benchmarked against the original, not head to head; ratios within 10% share a rank (`co_winners`). If nothing qualifies the tab says "no winner" and why.
+- Timings are warm runs in one process: not a cold-cache or production measurement.
+
+Measured example (real output, `samples/shop.db`, 7 warm runs per candidate, SQLite 3.45.3, Windows 11, one machine, run once). Original: `select id from orders where customer_id in (select id from customers where id between 100 and 400)`, 7,667 rows. The *before* median differed slightly between candidates (5.03-5.39 ms) because each candidate has its own benchmark against the original.
+
+| Candidate | Result vs original | After median | Verdict | Rank |
+|---|---|---|---|---|
+| `IN` to `EXISTS` (suggested) | same on this data | 10.71 ms | `before_faster`, 2.07x slower | none |
+| `IN` to `JOIN` on distinct keys (suggested) | same on this data | 4.93 ms | `inconclusive` (ranges overlap) | none |
+| Remove redundant predicates (suggested) | same on this data | 4.95 ms | `inconclusive` (ranges overlap) | none |
+| hand-written `EXISTS` | same on this data | 11.07 ms | `before_faster`, 2.17x slower | none |
+| same SQL + `CREATE INDEX` on `orders(customer_id)` | same on this data | 2.51 ms | `after_faster`, 2.14x faster | 1 (+520,192 bytes on the copy) |
+
+On this data the index helped and the rewrites did not. Two other states, from the same database: two candidates with the same speed-up tie for rank 1 (`co_winners`, ratios 2.01x and 2.03x, screenshot below), and a candidate that returns the same rows in a different order is `order_differs` and gets no rank.
+
+Screenshots in `docs/screenshots/` (`a4-<width>-*.png` for widths 375, 768 and 1280: `empty`, `setup`, `running`, `result`, `history-confirm`; `a5-<width>-co-winners.png`, `a5-<width>-order-differs.png`):
+
+![Arena result, 1280](docs/screenshots/a4-1280-result.png)
+![Arena co-winners, 375](docs/screenshots/a5-375-co-winners.png)
+
+Not tried: a real cold-cache run, other SQLite versions, databases over a few hundred MB, concurrent users.
 
 ## Run
 
@@ -31,7 +64,7 @@ cd frontend; npm ci; npm run dev
 
 Open http://localhost:5173. `python samples/make_samples.py <dir>` writes `shop.db` (an unindexed join to optimise) and `weather.csv`. Set `QV_WORKSPACE` to move the workspace folder.
 
-Tests: `python -m pytest -q` from the repo root (128 tests). CI (`.github/workflows/ci.yml`) runs the same plus `npm run build`.
+Tests: `python -m pytest -q` from the repo root (241 tests). CI (`.github/workflows/ci.yml`) runs the same plus `npm run build`.
 
 ## Safety model
 
@@ -59,6 +92,10 @@ All under `/api`:
 | `POST /dbs/{id}/candidates` | candidate `CREATE INDEX` statements with evidence |
 | `POST /dbs/{id}/experiment` | try one index on a copy; body `sql`, `ddl`, optional `runs` |
 | `GET /dbs/{id}/experiments`, `GET`/`DELETE /dbs/{id}/experiments/{exp_id}` | history list, open, delete |
+| `POST /dbs/{id}/rewrites` | suggested rewrites with risks, plus the kinds that were skipped and why |
+| `POST /dbs/{id}/arena` | run candidates on copies; body `sql`, `candidates`, optional `index_ddl`, `runs`, `max_rows`, `float_tol` |
+| `GET /dbs/{id}/arena`, `GET`/`DELETE /dbs/{id}/arena/{run}` | arena history list, open, delete |
+| `GET /dbs/{id}/arena/{run}/report?format=html\|json` | downloadable report |
 
 ## Measured on this machine
 

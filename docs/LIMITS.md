@@ -13,6 +13,18 @@ What QUERYVERSE does not guarantee, each stated with what was and was not tested
 - **Upload cap.** Uploads are limited to 200 MB (HTTP 413 above it). The over-cap path is tested by lowering the cap to 1 KB; a real 200 MB upload was not tested. Experiments also refuse databases over 500 MB, and an index build may add at most 256 MB to the copy.
 - **Not a sandbox.** Single user, local, no authentication; bind to localhost. A query that spends a very long time inside one SQLite call cannot be interrupted before it returns.
 
+## Optimisation Arena limits
+
+- **Equivalence is empirical only.** "Same result on this data" compares result rows on one snapshot of one database. A rewrite can still differ on other data; the tool never proves equivalence and never uses that word for a candidate. Results over the row cap are `not_comparable`, so a wrong rewrite can pass unnoticed when both results are truncated (see the example above).
+- **Nondeterministic functions.** Queries using time or random functions are flagged (`original_nondeterministic`); two runs of such a query can differ for reasons unrelated to the rewrite. The comparison does not control for this beyond the flag.
+- **`NOT IN` is not null-safe.** `NOT IN` to `NOT EXISTS` is offered with a high-risk note: they differ whenever the subquery column holds NULL. If your data has no NULLs today, the comparison says "same on this data" and will be wrong once one appears.
+- **Keyset pagination is flagged non-equivalent.** `OFFSET` to keyset changes which rows a page returns when keys are not unique or rows are inserted; it is suggested with a high-risk note, not as a drop-in rewrite.
+- **Memory and time caps.** A result held in memory is capped at 32 MB per query and 128 MB per arena run (a capped result is truncated, hence not comparable). One wall-clock budget of 120 s covers copies, index build, size scan, explain and benchmarks; a run that exceeds it is aborted and its temp dirs removed.
+- **One heavy run at a time.** Experiments and arena runs share one slot; a second request while one runs gets HTTP 429. This is a single-user local tool design, not a queue.
+- **Warm-cache only.** Candidates are timed in one process with a warm page cache, each against the original in its own benchmark, not head to head. Ranks within 10% are shared. No cold-cache or production measurement.
+- **No scanstatus; SQLite 3.45.3 only.** Plans are `EXPLAIN QUERY PLAN` text; the plan diff is a text diff of that. Results were produced and tested with the bundled SQLite 3.45.3 only; other versions can choose different plans.
+- **UI states not covered by automated tests.** The Arena UI has no frontend tests (CI runs backend pytest and `npm run build`); it was checked by hand in a browser at 375, 768 and 1280 px.
+
 ## Optimisation Arena: one measured example
 
 Run once on the generated `samples/shop.db` (2,000 customers, 50,000 orders), SQLite 3.45.3, 7 warm runs per candidate, on the author's Windows laptop. Your numbers will differ; these are warm-run medians on one machine, not a cold-cache or production measurement.
