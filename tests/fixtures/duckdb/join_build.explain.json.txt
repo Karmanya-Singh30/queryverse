@@ -1,0 +1,14 @@
+{
+ "query": "select count(*) from cust c join ord o on c.id = o.cust where o.amt = 3",
+ "mode": "EXPLAIN (FORMAT json)",
+ "cols": [
+  "explain_key",
+  "explain_value"
+ ],
+ "rows": [
+  [
+   "physical_plan",
+   "[\n    {\n        \"name\": \"UNGROUPED_AGGREGATE\",\n        \"children\": [\n            {\n                \"name\": \"HASH_JOIN\",\n                \"children\": [\n                    {\n                        \"name\": \"SEQ_SCAN\",\n                        \"children\": [],\n                        \"extra_info\": {\n                            \"Table\": \"memory.main.cust\",\n                            \"Type\": \"Sequential Scan\",\n                            \"Projections\": \"id\",\n                            \"Estimated Cardinality\": \"20000\"\n                        }\n                    },\n                    {\n                        \"name\": \"SEQ_SCAN\",\n                        \"children\": [],\n                        \"extra_info\": {\n                            \"Table\": \"memory.main.ord\",\n                            \"Type\": \"Sequential Scan\",\n                            \"Projections\": \"cust\",\n                            \"Filters\": \"(amt = 3)\",\n                            \"Estimated Cardinality\": \"7143\"\n                        }\n                    }\n                ],\n                \"extra_info\": {\n                    \"Join Type\": \"INNER\",\n                    \"Conditions\": \"id = cust\",\n                    \"Estimated Cardinality\": \"6063\"\n                }\n            }\n        ],\n        \"extra_info\": {\n            \"Aggregates\": \"count_star()\",\n            \"Estimated Cardinality\": \"1\"\n        }\n    }\n]"
+  ]
+ ]
+}

@@ -1,0 +1,14 @@
+{
+ "query": "select count(*) from small s join big b on s.id = b.k",
+ "mode": "EXPLAIN (FORMAT json)",
+ "cols": [
+  "explain_key",
+  "explain_value"
+ ],
+ "rows": [
+  [
+   "physical_plan",
+   "[\n    {\n        \"name\": \"UNGROUPED_AGGREGATE\",\n        \"children\": [\n            {\n                \"name\": \"HASH_JOIN\",\n                \"children\": [\n                    {\n                        \"name\": \"SEQ_SCAN\",\n                        \"children\": [],\n                        \"extra_info\": {\n                            \"Table\": \"memory.main.small\",\n                            \"Type\": \"Sequential Scan\",\n                            \"Projections\": \"id\",\n                            \"Estimated Cardinality\": \"50\"\n                        }\n                    },\n                    {\n                        \"name\": \"SEQ_SCAN\",\n                        \"children\": [],\n                        \"extra_info\": {\n                            \"Table\": \"memory.main.big\",\n                            \"Type\": \"Sequential Scan\",\n                            \"Projections\": \"k\",\n                            \"Filters\": \"(k <= 49)\",\n                            \"Estimated Cardinality\": \"1000000\"\n                        }\n                    }\n                ],\n                \"extra_info\": {\n                    \"Join Type\": \"INNER\",\n                    \"Conditions\": \"id = k\",\n                    \"Estimated Cardinality\": \"1000000\"\n                }\n            }\n        ],\n        \"extra_info\": {\n            \"Aggregates\": \"count_star()\",\n            \"Estimated Cardinality\": \"0\"\n        }\n    }\n]"
+  ]
+ ]
+}

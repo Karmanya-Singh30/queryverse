@@ -1,0 +1,14 @@
+{
+ "query": "select * from big where k = 5 and v > 99990",
+ "mode": "EXPLAIN (FORMAT json)",
+ "cols": [
+  "explain_key",
+  "explain_value"
+ ],
+ "rows": [
+  [
+   "physical_plan",
+   "[\n    {\n        \"name\": \"PROJECTION\",\n        \"children\": [\n            {\n                \"name\": \"SEQ_SCAN\",\n                \"children\": [],\n                \"extra_info\": {\n                    \"Table\": \"memory.main.big\",\n                    \"Type\": \"Sequential Scan\",\n                    \"Projections\": [\n                        \"k\",\n                        \"v\",\n                        \"id\"\n                    ],\n                    \"Filters\": [\n                        \"(k = 5)\",\n                        \"(v > 99990)\"\n                    ],\n                    \"Estimated Cardinality\": \"801\"\n                }\n            }\n        ],\n        \"extra_info\": {\n            \"Projections\": [\n                \"id\",\n                \"k\",\n                \"v\"\n            ],\n            \"Estimated Cardinality\": \"801\"\n        }\n    }\n]"
+  ]
+ ]
+}

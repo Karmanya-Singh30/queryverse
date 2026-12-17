@@ -2,7 +2,7 @@ import gc, os, tempfile, threading
 from fastapi import FastAPI, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field, StrictInt
 from fastapi.responses import Response
-from . import arena, candidates, diagnose, execsql, experiment, history, ingest, plan, report, rewrites
+from . import arena, candidates, diagnose, execsql, experiment, history, ingest, plan, plan_duckdb, report, rewrites
 from .engine import get_engine
 from .workspace import Workspace
 
@@ -101,17 +101,28 @@ def query(id_: str, q: Q):
         raise HTTPException(400, str(e))
 
 
+def _duck_tree(id_, q, analyze):
+    """Plain EXPLAIN on the read-only base; ANALYZE (which executes) only on a disposable copy."""
+    if analyze:
+        return plan_duckdb.explain_analyze_copy(ws, id_, q.sql, q.timeout)
+    return plan_duckdb.explain(_con(id_), q.sql, q.timeout)
+
+
 @app.post("/api/dbs/{id_}/plan")
-def get_plan(id_: str, q: Q):
+def get_plan(id_: str, q: Q, analyze: bool = False):
     try:
+        if _eng(id_) == "duckdb":
+            return _duck_tree(id_, q, analyze)
         return plan.explain(_con(id_), q.sql, timeout=q.timeout, engine=_eng(id_))
     except execsql.Rejected as e:
         raise HTTPException(400, str(e))
 
 
 @app.post("/api/dbs/{id_}/diagnose")
-def get_diagnose(id_: str, q: Q):
+def get_diagnose(id_: str, q: Q, analyze: bool = False):
     try:
+        if _eng(id_) == "duckdb":
+            return plan_duckdb.diagnose(None, q.sql, tree=_duck_tree(id_, q, analyze))
         _eng(id_, "indexes")
         return diagnose.diagnose(_con(id_), q.sql, timeout=q.timeout)
     except execsql.Rejected as e:

@@ -1,0 +1,14 @@
+{
+ "query": "select * from big order by v",
+ "mode": "EXPLAIN (FORMAT json)",
+ "cols": [
+  "explain_key",
+  "explain_value"
+ ],
+ "rows": [
+  [
+   "physical_plan",
+   "[\n    {\n        \"name\": \"PROJECTION\",\n        \"children\": [\n            {\n                \"name\": \"ORDER_BY\",\n                \"children\": [\n                    {\n                        \"name\": \"PROJECTION\",\n                        \"children\": [\n                            {\n                                \"name\": \"SEQ_SCAN\",\n                                \"children\": [],\n                                \"extra_info\": {\n                                    \"Table\": \"memory.main.big\",\n                                    \"Type\": \"Sequential Scan\",\n                                    \"Projections\": [\n                                        \"id\",\n                                        \"k\",\n                                        \"v\"\n                                    ],\n                                    \"Estimated Cardinality\": \"1000000\"\n                                }\n                            }\n                        ],\n                        \"extra_info\": {\n                            \"Projections\": [\n                                \"CAST(#0 AS INTEGER)\",\n                                \"CAST(#1 AS SMALLINT)\",\n                                \"CAST(#2 AS INTEGER)\"\n                            ],\n                            \"Estimated Cardinality\": \"1000000\"\n                        }\n                    }\n                ],\n                \"extra_info\": {\n                    \"Order By\": \"v ASC\",\n                    \"Estimated Cardinality\": \"1000000\"\n                }\n            }\n        ],\n        \"extra_info\": {\n            \"Projections\": [\n                \"CAST(#0 AS BIGINT)\",\n                \"CAST(#1 AS BIGINT)\",\n                \"CAST(#2 AS BIGINT)\"\n            ],\n            \"Estimated Cardinality\": \"1000000\"\n        }\n    }\n]"
+  ]
+ ]
+}
