@@ -25,3 +25,28 @@ export const importDb = (file: File) => {
   f.append("file", file);
   return call<{ id: string }>("/api/dbs", { method: "POST", body: f });
 };
+
+export type Finding = { kind: string; evidence: string; node: number; table: string | null };
+export type IndexInfo = { table: string; name: string; columns: string[]; unique: boolean; origin: string; partial: boolean };
+export type Candidate = { table: string; columns: string[]; name: string; ddl: string; plan_evidence: string; query_evidence: { column: string; clause: string }[] };
+export type Side = { runs_ms: number[]; n: number; median_ms: number; min_ms: number; max_ms: number; spread_ms: number; iqr_ms: number; mad_ms: number };
+export type Bench = {
+  label: string; skipped?: string; verdict?: string; reason?: string; basis?: string; median_ratio_faster_over_slower?: number;
+  runs_requested?: number; runs_completed?: number; warmup_runs?: number; order?: string; before?: Side; after?: Side;
+};
+export type Size = { index_bytes: number; size_method: string; db_bytes_before: number; db_bytes_after: number };
+export type Experiment = {
+  index: { name: string; table: string; ddl: string; renamed_from: string | null };
+  plan_before: PlanNode[]; plan_after: PlanNode[]; rows_before: number; rows_after: number; truncated: boolean;
+  multiset_equal: boolean | null; rankable: boolean; sqlite_version: string; size: Size; bench?: Bench;
+  saved?: boolean; experiment_id?: string; save_error?: string;
+};
+export type HistoryItem = { id: string; ts: string; sql: string; index: Experiment["index"]; rows_before: number; rows_after: number; multiset_equal: boolean | null; rankable: boolean; truncated: boolean; size: Size; bench_verdict?: string };
+
+export const diagnose = (id: string, sql: string, timeout: number) => call<{ findings: Finding[]; indexes: IndexInfo[] }>(`/api/dbs/${id}/diagnose`, post({ sql, timeout }));
+export const candidates = (id: string, sql: string, timeout: number) => call<{ candidates: Candidate[] }>(`/api/dbs/${id}/candidates`, post({ sql, timeout }));
+export const runExperiment = (id: string, sql: string, ddl: string, timeout: number, runs: number | null) =>
+  call<Experiment>(`/api/dbs/${id}/experiment`, post({ sql, ddl, timeout, ...(runs ? { runs } : {}) }));
+export const listExperiments = (id: string) => call<{ total: number; items: HistoryItem[] }>(`/api/dbs/${id}/experiments`);
+export const getExperiment = (id: string, exp: string) => call<Record<string, unknown>>(`/api/dbs/${id}/experiments/${exp}`);
+export const deleteExperiment = (id: string, exp: string) => call<{ deleted: string }>(`/api/dbs/${id}/experiments/${exp}`, { method: "DELETE" });

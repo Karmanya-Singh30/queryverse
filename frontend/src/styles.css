@@ -81,3 +81,32 @@ th.num, td.num { text-align: right; }
   .out { min-height: 50vh; }
   button, select, input[type=number], summary, [role=tab] { min-height: 40px; }
 }
+
+.pane { padding: 12px; display: grid; gap: 16px; align-content: start; }
+.pane .empty { padding: 0; }
+h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+h3 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 0 0 4px; }
+.rows { list-style: none; margin: 0; padding: 0; }
+.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.rows code, .verdict code, .sqlline code { font-family: var(--mono); font-size: 12px; }
+.cand { align-items: start; }
+.cand pre { flex: 1 1 100%; margin: 0; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.why { list-style: none; margin: 0; padding: 0; flex: 1 1 60%; }
+.runner { display: grid; gap: 6px; max-width: 80ch; }
+.runner textarea { font-family: var(--mono); font-size: 12px; min-height: 0; padding: 8px; }
+.inline input[type=number] { width: 72px; }
+.result { display: grid; gap: 12px; }
+.verdict { margin: 0; max-width: 80ch; font-weight: 500; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.warn-t { color: var(--warn); }
+.sqlline { margin: 0; overflow-wrap: anywhere; }
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.split .plan { padding: 0; }
+.chg { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); padding: 1px 6px; border-radius: 3px; font-size: 12px; font-weight: 600; }
+.facts { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 0; }
+.facts dt { color: var(--muted); font-size: 12px; }
+.facts dd { margin: 0; }
+.hist .link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; font-weight: 600; }
+.hist .confirm { display: inline-flex; gap: 6px; align-items: center; }
+button.danger { color: var(--err); border-color: var(--err); }
+[hidden] { display: none !important; }
+@media (max-width: 720px) { .split { grid-template-columns: 1fr; } .hist .link { min-height: 40px; } }

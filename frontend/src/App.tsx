@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import type { PlanNode, QueryResult, Table } from "./api";
+import { I, Icon, PlanTree } from "./parts";
+import Diagnostics from "./Diagnostics";
+import Experiments from "./Experiments";
 
+type Tab = "results" | "plan" | "diagnostics" | "experiments";
+const TABS: [Tab, string][] = [["results", "Results"], ["plan", "Plan"], ["diagnostics", "Diagnostics"], ["experiments", "Experiments"]];
 const names = (): Record<string, string> => JSON.parse(localStorage.getItem("qv-names") || "{}");
 const DEFAULT_SQL = "select c.country, count(*) as orders\nfrom orders o join customers c on c.id = o.customer_id\ngroup by c.country;";
 
-const Icon = ({ d }: { d: string }) => (
-  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
-);
-const I = { warn: "M8 2 1.5 13.5h13zM8 6.5v3.5M8 12v.01", file: "M4 1.5h5l3 3v10H4zM9 1.5v3h3M8 8v4M6 10h4", play: "M4 3l9 5-9 5z" };
 
 function SchemaTree({ tables }: { tables: Table[] }) {
   return (
@@ -63,22 +64,6 @@ function Grid({ r }: { r: QueryResult }) {
   );
 }
 
-function PlanTree({ nodes }: { nodes: PlanNode[] }) {
-  return (
-    <ul className="plan">
-      {nodes.map((n) => (
-        <li key={n.id}>
-          <div className="step">
-            <code>{n.detail}</code>
-            {n.full_scan && <span className="flag"><Icon d={I.warn} /> Full scan</span>}
-          </div>
-          {n.children.length > 0 && <PlanTree nodes={n.children} />}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 export default function App() {
   const [dbs, setDbs] = useState<string[]>([]);
   const [db, setDb] = useState("");
@@ -86,7 +71,8 @@ export default function App() {
   const [sql, setSql] = useState(DEFAULT_SQL);
   const [timeout, setTimeout_] = useState(5);
   const [maxRows, setMaxRows] = useState(1000);
-  const [tab, setTab] = useState<"results" | "plan">("results");
+  const [tab, setTab] = useState<Tab>("results")
+  const [ddl, setDdl] = useState("");
   const [result, setResult] = useState<QueryResult | null>(null);
   const [plan, setPlan] = useState<PlanNode[] | null>(null);
   const [error, setError] = useState("");
@@ -161,9 +147,9 @@ export default function App() {
 
         <section className="out" aria-label="Output">
           <div role="tablist" aria-label="Output">
-            {(["results", "plan"] as const).map((t) => (
+            {TABS.map(([t, label], i) => (
               <button key={t} role="tab" aria-selected={tab === t} tabIndex={tab === t ? 0 : -1} onClick={() => setTab(t)}
-                onKeyDown={(e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { const n = t === "results" ? "plan" : "results"; setTab(n); (e.currentTarget.parentElement?.querySelectorAll<HTMLElement>("[role=tab]")[n === "plan" ? 1 : 0])?.focus(); } }}>{t === "results" ? "Results" : "Plan"}</button>
+                onKeyDown={(e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { const n = (i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length; setTab(TABS[n][0]); e.currentTarget.parentElement?.querySelectorAll<HTMLElement>("[role=tab]")[n]?.focus(); } }}>{label}</button>
             ))}
           </div>
           <div role="tabpanel" className="panel">
@@ -174,6 +160,8 @@ export default function App() {
                 <p className="foot">SQLite plan text only. Per-step row counts and costs are not available from SQLite here.</p>
               </>
             ) : <p className="empty">{error ? "No plan: the query was rejected. Fix the error above." : "Run a query to see how SQLite will execute it."}</p>)}
+            <div hidden={tab !== "diagnostics"}><Diagnostics key={db} db={db} sql={sql} timeout={timeout} onTry={(d) => { setDdl(d); setTab("experiments"); }} /></div>
+            <div hidden={tab !== "experiments"}><Experiments db={db} sql={sql} ddl={ddl} setDdl={setDdl} timeout={timeout} /></div>
           </div>
         </section>
       </main>
