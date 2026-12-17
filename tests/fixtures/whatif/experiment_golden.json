@@ -1,0 +1,208 @@
+{
+ "collision": {
+  "engine": "sqlite",
+  "index": {
+   "ddl": "CREATE INDEX \"orders_qvexp1\" ON \"orders\"(\"customer_id\")",
+   "name": "orders_qvexp1",
+   "renamed_from": "orders",
+   "table": "orders"
+  },
+  "multiset_equal": true,
+  "plan_after": [
+   {
+    "children": [],
+    "detail": "SCAN c",
+    "full_scan": true,
+    "id": 7,
+    "op": "scan"
+   },
+   {
+    "children": [],
+    "detail": "SEARCH o USING COVERING INDEX orders_qvexp1 (customer_id=?)",
+    "full_scan": false,
+    "id": 11,
+    "op": "search"
+   }
+  ],
+  "plan_before": [
+   {
+    "children": [],
+    "detail": "SCAN o",
+    "full_scan": true,
+    "id": 7,
+    "op": "scan"
+   },
+   {
+    "children": [],
+    "detail": "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+    "full_scan": false,
+    "id": 9,
+    "op": "search"
+   },
+   {
+    "children": [],
+    "detail": "USE TEMP B-TREE FOR GROUP BY",
+    "full_scan": false,
+    "id": 14,
+    "op": "other"
+   }
+  ],
+  "rankable": true,
+  "rows_after": 491,
+  "rows_before": 491,
+  "size": {
+   "db_bytes_after": 1839104,
+   "db_bytes_before": 1318912,
+   "index_bytes": 520192,
+   "size_method": "file_size_delta"
+  },
+  "sqlite_version": "3.45.3",
+  "truncated": false
+ },
+ "join": {
+  "engine": "sqlite",
+  "index": {
+   "ddl": "CREATE INDEX \"qv_orders_customer_id\" ON \"orders\" (\"customer_id\")",
+   "name": "qv_orders_customer_id",
+   "renamed_from": null,
+   "table": "orders"
+  },
+  "multiset_equal": true,
+  "plan_after": [
+   {
+    "children": [],
+    "detail": "SCAN c",
+    "full_scan": true,
+    "id": 7,
+    "op": "scan"
+   },
+   {
+    "children": [],
+    "detail": "SEARCH o USING COVERING INDEX qv_orders_customer_id (customer_id=?)",
+    "full_scan": false,
+    "id": 11,
+    "op": "search"
+   }
+  ],
+  "plan_before": [
+   {
+    "children": [],
+    "detail": "SCAN o",
+    "full_scan": true,
+    "id": 7,
+    "op": "scan"
+   },
+   {
+    "children": [],
+    "detail": "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+    "full_scan": false,
+    "id": 9,
+    "op": "search"
+   },
+   {
+    "children": [],
+    "detail": "USE TEMP B-TREE FOR GROUP BY",
+    "full_scan": false,
+    "id": 14,
+    "op": "other"
+   }
+  ],
+  "rankable": true,
+  "rows_after": 491,
+  "rows_before": 491,
+  "size": {
+   "db_bytes_after": 1839104,
+   "db_bytes_before": 1318912,
+   "index_bytes": 520192,
+   "size_method": "file_size_delta"
+  },
+  "sqlite_version": "3.45.3",
+  "truncated": false
+ },
+ "status": {
+  "engine": "sqlite",
+  "index": {
+   "ddl": "CREATE INDEX \"i\" ON \"orders\" (\"status\")",
+   "name": "i",
+   "renamed_from": null,
+   "table": "orders"
+  },
+  "multiset_equal": true,
+  "plan_after": [
+   {
+    "children": [],
+    "detail": "SCAN orders USING COVERING INDEX i",
+    "full_scan": false,
+    "id": 6,
+    "op": "scan"
+   }
+  ],
+  "plan_before": [
+   {
+    "children": [],
+    "detail": "SCAN orders",
+    "full_scan": true,
+    "id": 6,
+    "op": "scan"
+   },
+   {
+    "children": [],
+    "detail": "USE TEMP B-TREE FOR GROUP BY",
+    "full_scan": false,
+    "id": 8,
+    "op": "other"
+   }
+  ],
+  "rankable": true,
+  "rows_after": 3,
+  "rows_before": 3,
+  "size": {
+   "db_bytes_after": 1978368,
+   "db_bytes_before": 1318912,
+   "index_bytes": 659456,
+   "size_method": "file_size_delta"
+  },
+  "sqlite_version": "3.45.3",
+  "truncated": false
+ },
+ "truncated": {
+  "engine": "sqlite",
+  "index": {
+   "ddl": "CREATE INDEX \"qv_orders_customer_id\" ON \"orders\" (\"customer_id\")",
+   "name": "qv_orders_customer_id",
+   "renamed_from": null,
+   "table": "orders"
+  },
+  "multiset_equal": null,
+  "plan_after": [
+   {
+    "children": [],
+    "detail": "SCAN orders",
+    "full_scan": true,
+    "id": 2,
+    "op": "scan"
+   }
+  ],
+  "plan_before": [
+   {
+    "children": [],
+    "detail": "SCAN orders",
+    "full_scan": true,
+    "id": 2,
+    "op": "scan"
+   }
+  ],
+  "rankable": false,
+  "rows_after": 5,
+  "rows_before": 5,
+  "size": {
+   "db_bytes_after": 1839104,
+   "db_bytes_before": 1318912,
+   "index_bytes": 520192,
+   "size_method": "file_size_delta"
+  },
+  "sqlite_version": "3.45.3",
+  "truncated": true,
+  "warning": "results truncated at max_rows; equivalence not checked, candidate must not be ranked"
+ }
+}

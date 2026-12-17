@@ -117,58 +117,22 @@ def experiment(base, sql: str, ddl: str, timeout=5.0, max_rows=1000, runs=None, 
         bench.check_runs(runs)
     if not isinstance(ddl, str) or not ddl.strip() or len(ddl) > MAX_DDL or not isinstance(sql, str) or len(sql) > MAX_SQL:
         raise Rejected(f"ddl must be 1..{MAX_DDL} characters and sql at most {MAX_SQL}")  # before any copy or parse
-    eng = get_engine(engine)
-    eng.require("index_experiments")
-    if eng.db_bytes(base) > MAX_DB_BYTES:
-        raise Rejected("database too large for an experiment copy")
-    d = tempfile.mkdtemp(prefix="qv-exp-")
-    cons: list = []
-    try:
-        bp, ap = os.path.join(d, "before.db"), os.path.join(d, "after.db")
-        _copy(base, bp, engine)
-        shutil.copyfile(bp, ap)
-        bc = open_ro(bp, engine)
-        cons.append(bc)
-        run(bc, sql, timeout, 1, engine=engine)  # reject non-SELECT / broken queries before touching DDL
-        renamed_from = None
-        want = _ddl_name(ddl)  # compile fails on a name clash, so detect it up front
-        if want and want.lower() in _names(bc, engine):
-            renamed_from, i = want, 1
-            while f"{want}_qvexp{i}".lower() in _names(bc, engine):
-                i += 1
-            ddl = _rename(ddl, f"{want}_qvexp{i}")
-        name, table = validate_ddl(bc, ddl, engine)
-        plan_before = explain(bc, sql, timeout=timeout, engine=engine)
-        res_before = run(bc, sql, timeout, max_rows, raw=True, engine=engine)
-
-        apply_ddl(ap, ddl, timeout, engine)
-        ac = open_ro(ap, engine)
-        cons.append(ac)
-        if name.lower() not in _names(ac, engine):
-            raise Rejected("index was not created")
-        plan_after = explain(ac, sql, timeout=timeout, engine=engine)
-        res_after = run(ac, sql, timeout, max_rows, raw=True, engine=engine)
-
-        comparable = not (res_before["truncated"] or res_after["truncated"])
-        equal = _multiset(res_before["rows"]) == _multiset(res_after["rows"]) if comparable else None
-        out = {"index": {"name": name, "table": table, "ddl": ddl, "renamed_from": renamed_from},
-               "plan_before": plan_before, "plan_after": plan_after,
-               "rows_before": len(res_before["rows"]), "rows_after": len(res_after["rows"]),
-               "truncated": not comparable, "multiset_equal": equal,
-               "rankable": equal is True,  # mismatch or truncated: never rank
-               "engine": eng.name, "sqlite_version": eng.version,
-               "size": {**_index_bytes(ap, name, _bytes(bp), engine), "db_bytes_before": _bytes(bp), "db_bytes_after": _bytes(ap)}}
-        if equal is False:
-            out["warning"] = "result multisets differ on this data; candidate must not be ranked"
-        elif equal is None:
-            out["warning"] = "results truncated at max_rows; equivalence not checked, candidate must not be ranked"
-        if runs is not None:
-            out["bench"] = bench.bench(bc, ac, sql, runs, timeout, max_rows, engine=engine) if out["rankable"] else {"skipped": "not rankable (mismatch or truncated)"}
-        return out
-    finally:
-        for c in cons:
-            try:
-                c.close()
-            except Exception:  # best-effort close
-                pass
-        shutil.rmtree(d, ignore_errors=True)
+    from . import workload  # lazy: workload imports this module
+    r = workload.run_workload(base, [sql], ddl, timeout, max_rows, runs, engine)
+    q = r["queries"][0]
+    if q["state"] == "breaks":
+        raise Rejected(q["error"])  # single-query experiment keeps its old contract: a failing query on the changed copy is a 400
+    equal = q["multiset_equal"]
+    out = {"index": r["change"]["index"],
+           "plan_before": q["plan_before"], "plan_after": q["plan_after"],
+           "rows_before": q["rows_before"], "rows_after": q["rows_after"],
+           "truncated": q["truncated"], "multiset_equal": equal,
+           "rankable": equal is True,  # mismatch or truncated: never rank
+           "engine": r["engine"], "sqlite_version": r["sqlite_version"], "size": r["change"]["size"]}
+    if equal is False:
+        out["warning"] = "result multisets differ on this data; candidate must not be ranked"
+    elif equal is None:
+        out["warning"] = "results truncated at max_rows; equivalence not checked, candidate must not be ranked"
+    if runs is not None:
+        out["bench"] = q["bench"]
+    return out
