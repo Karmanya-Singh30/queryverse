@@ -50,3 +50,35 @@ export const runExperiment = (id: string, sql: string, ddl: string, timeout: num
 export const listExperiments = (id: string) => call<{ total: number; items: HistoryItem[] }>(`/api/dbs/${id}/experiments`);
 export const getExperiment = (id: string, exp: string) => call<Record<string, unknown>>(`/api/dbs/${id}/experiments/${exp}`);
 export const deleteExperiment = (id: string, exp: string) => call<{ deleted: string }>(`/api/dbs/${id}/experiments/${exp}`, { method: "DELETE" });
+
+export type Risk = { area: string; note: string };
+export type Alt = { id: string; kind: string; title: string; source: string; sql: string; runnable: boolean; risk_level: string; equivalence_claim: string; risks: Risk[] };
+export type Rewrites = { alternatives: Alt[]; skipped: { kind: string; reason: string }[]; original_nondeterministic: string[] };
+export type ArenaInCand = { sql: string; label?: string; with_index?: boolean; source?: string; kind?: string; risks?: Risk[] };
+export type Cell = [string, unknown];
+export type Comparison = { verdict: string; reason: string; rankable: boolean; statement: string; note?: string; tolerance?: number; only_in_original?: Cell[][]; only_in_candidate?: Cell[][] };
+export type ArenaBench = Bench & { sqlite_version?: string; ranges_overlap?: boolean };
+export type ArenaCand = {
+  id: string; label: string; sql: string; source: string; kind: string; with_index: boolean; risks: Risk[] | null; error: string | null;
+  plan: PlanNode[] | null; plan_diff: { changed: boolean; removed: string[]; added: string[]; full_scans_before: number; full_scans_after: number } | null;
+  rows: number | null; truncated: boolean; bench: ArenaBench | null; comparison: Comparison;
+  tradeoffs: { time: string; plan_change: string; storage: string; complexity: string }; rank: number | null; rank_reason: string;
+};
+export type ArenaRun = {
+  id?: string; ts?: string; arena_id?: string; saved?: boolean; save_error?: string;
+  original: { sql: string; rows: number; truncated: boolean; ordered: boolean; plan: PlanNode[]; ms_first_run: number; nondeterministic: string[] };
+  candidates: ArenaCand[]; index: Experiment["index"] | null; size: Size | null;
+  ranking: { label: string; id: string; rank: number | null; reason: string }[];
+  winner: { label: string; id: string; reason: string } | null; co_winners: string[] | null; winner_note: string | null;
+  limits: { timeout_s: number; max_rows: number; runs: number | null; float_tolerance: number; total_budget_s: number; max_candidates: number };
+  equivalence_wording: string; bench_label: string | null; elapsed_s: number;
+};
+export type ArenaItem = { id: string; ts: string; sql: string; candidates: number; same_on_this_data: number; same_within_float_tolerance: number; winner: string | null; runs: number | null };
+
+export const getRewrites = (id: string, sql: string, timeout: number) => call<Rewrites>(`/api/dbs/${id}/rewrites`, post({ sql, timeout }));
+export const runArena = (id: string, b: { sql: string; candidates: ArenaInCand[]; index_ddl: string | null; timeout: number; max_rows: number; runs: number | null; float_tol: number }) =>
+  call<ArenaRun>(`/api/dbs/${id}/arena`, post(b));
+export const listArena = (id: string) => call<{ total: number; items: ArenaItem[] }>(`/api/dbs/${id}/arena`);
+export const getArena = (id: string, run: string) => call<ArenaRun>(`/api/dbs/${id}/arena/${run}`);
+export const deleteArena = (id: string, run: string) => call<{ deleted: string }>(`/api/dbs/${id}/arena/${run}`, { method: "DELETE" });
+export const reportUrl = (id: string, run: string, format: "html" | "json") => `/api/dbs/${id}/arena/${run}/report?format=${format}`;

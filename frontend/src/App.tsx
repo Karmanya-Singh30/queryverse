@@ -4,9 +4,10 @@ import type { PlanNode, QueryResult, Table } from "./api";
 import { I, Icon, PlanTree } from "./parts";
 import Diagnostics from "./Diagnostics";
 import Experiments from "./Experiments";
+import Arena from "./Arena";
 
-type Tab = "results" | "plan" | "diagnostics" | "experiments";
-const TABS: [Tab, string][] = [["results", "Results"], ["plan", "Plan"], ["diagnostics", "Diagnostics"], ["experiments", "Experiments"]];
+type Tab = "results" | "plan" | "diagnostics" | "experiments" | "arena";
+const TABS: [Tab, string][] = [["results", "Results"], ["plan", "Plan"], ["diagnostics", "Diagnostics"], ["experiments", "Experiments"], ["arena", "Arena"]];
 const names = (): Record<string, string> => JSON.parse(localStorage.getItem("qv-names") || "{}");
 const DEFAULT_SQL = "select c.country, count(*) as orders\nfrom orders o join customers c on c.id = o.customer_id\ngroup by c.country;";
 
@@ -162,6 +163,7 @@ export default function App() {
             ) : <p className="empty">{error ? "No plan: the query was rejected. Fix the error above." : "Run a query to see how SQLite will execute it."}</p>)}
             <div hidden={tab !== "diagnostics"}><Diagnostics key={db} db={db} sql={sql} timeout={timeout} onTry={(d) => { setDdl(d); setTab("experiments"); }} /></div>
             <div hidden={tab !== "experiments"}><Experiments db={db} sql={sql} ddl={ddl} setDdl={setDdl} timeout={timeout} /></div>
+            <div hidden={tab !== "arena"}><Arena db={db} sql={sql} ddl={ddl} setDdl={setDdl} timeout={timeout} maxRows={maxRows} /></div>
           </div>
         </section>
       </main>

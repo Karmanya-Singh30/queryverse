@@ -110,3 +110,33 @@ h3 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 0 0 4px; }
 button.danger { color: var(--err); border-color: var(--err); }
 [hidden] { display: none !important; }
 @media (max-width: 720px) { .split { grid-template-columns: 1fr; } .hist .link { min-height: 40px; } }
+
+/* Arena */
+.arena-setup label { display: grid; gap: 4px; }
+.arena-setup label.check, .arena-setup label.inline { display: flex; gap: 8px; align-items: center; }
+.alt { display: grid; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.sugs .cand { display: grid; gap: 6px; }
+.adv summary { cursor: pointer; }
+.lb { width: 100%; border-collapse: collapse; }
+.lb th, .lb td { white-space: normal; text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.lb th.num, .lb td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.lb td.wrap { min-width: 14ch; max-width: 28ch; overflow-wrap: anywhere; }
+.lb tr.base td { color: var(--muted); }
+.lb tr.on td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.lb .link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; font-weight: 600; text-align: left; }
+.trow { display: grid; grid-template-columns: 9ch minmax(120px, 1fr); gap: 4px 8px; align-items: center; }
+.trow .tn { grid-column: 2; font-size: 12px; font-variant-numeric: tabular-nums; }
+.track { position: relative; height: 10px; background: var(--line); border-radius: 2px; }
+.track .seg { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.track .tick { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--accent); }
+.foot-block { display: grid; gap: 4px; }
+.reports { display: flex; gap: 16px; flex-wrap: wrap; margin: 0; }
+.hist a { font-size: 12px; }
+@media (max-width: 720px) {
+  .arena-setup input, .arena-setup textarea { font-size: 16px; }
+  .lb thead { position: absolute; left: -9999px; }
+  .lb, .lb tbody, .lb tr, .lb td { display: block; }
+  .lb tr { padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .lb td { border: 0; padding: 2px 8px; text-align: left !important; max-width: none !important; }
+  .lb td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
+}
