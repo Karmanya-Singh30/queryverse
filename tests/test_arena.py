@@ -175,3 +175,65 @@ def test_review_fixes():
     near = {"rows": [(123456789.4,)], "columns": ["x"], "truncated": False}
     assert arena.compare(big, near, False, [], 1e-9)["verdict"] == arena.DIFFERENT
     assert arena.compare(big, near, False, [], 0)["verdict"] == arena.DIFFERENT
+
+
+def _tmp_dirs():
+    return len(glob.glob(os.path.join(tempfile.gettempdir(), "qv-exp-*")))
+
+
+def test_union_order_candidate_without_order_is_not_ranked(con):  # C1 + I1
+    o = "select id from a union select id from a order by id desc"
+    r = go(con, o, ["select id from a union select id from a order by id", "select id from a union select id from a"])
+    assert verdicts(r) == ["order_differs", "order_differs"]
+
+
+def test_float_tol_is_applied(con):  # C2
+    o = "select 123456789.0"
+    assert go(con, o, ["select 123456789.4"], float_tol=0)["candidates"][0]["comparison"]["verdict"] == "different"
+    assert go(con, "select 0.1+0.2", ["select 0.3"], float_tol=1e-9)["candidates"][0]["comparison"]["verdict"] == "same_within_float_tolerance"
+    assert go(con, "select 0.1+0.2", ["select 0.3"], float_tol=0)["candidates"][0]["comparison"]["verdict"] == "different"
+
+
+def test_view_nondeterminism_is_seen(tmp_path):  # I3
+    p = tmp_path / "v.db"
+    c = sqlite3.connect(p); c.executescript("create table a(id integer); insert into a values (1),(2); create view v as select id, random() r from a;"); c.commit(); c.close()
+    r = go(open_ro(p), "select id from v", ["select id from v"])
+    assert r["original"]["nondeterministic"] and verdicts(r) == ["not_comparable"]
+
+
+def test_result_memory_cap(con, monkeypatch):  # I4
+    from queryverse import execsql
+    monkeypatch.setattr(execsql, "MAX_RESULT_BYTES", 1000)
+    res = execsql.run(con, "select zeroblob(600) from a", 5, 100, raw=True)
+    assert res["bytes_capped"] and res["truncated"] and len(res["rows"]) == 2
+    r = go(con, "select zeroblob(600) from a", ["select 1"])
+    assert r["candidates"][0]["comparison"]["verdict"] == "not_comparable"
+
+
+def test_total_budget_aborts_and_cleans(con, monkeypatch):  # I5
+    monkeypatch.setattr(arena, "TOTAL_BUDGET_S", 0.1)
+    before = _tmp_dirs()
+    with pytest.raises(Rejected, match="budget"):
+        monkeypatch.setattr(arena.experiment, "_copy", lambda b, p: __import__("time").sleep(0.2) or __import__("shutil").copyfile(PATHS[id(con)], p))
+        go(con, "select id from a", ["select id from a"])
+    assert _tmp_dirs() == before
+
+
+def test_original_timeout_midway_cleans_up(con):  # S1
+    before = _tmp_dirs()
+    with pytest.raises(Rejected):
+        go(con, "with recursive r(n) as (select 1 union all select n+1 from r) select count(*) from r", ["select 1"], timeout=0.3)
+    assert _tmp_dirs() == before
+
+
+def test_pragma_table_function_blocked(con):  # S2
+    r = go(con, "select 1", ["select file from pragma_database_list"])
+    assert r["candidates"][0]["error"] and "qv-exp" not in str(r)
+
+
+def test_minor_fixes(con):  # M1, M2, M5
+    r = go(con, "select id from a", [{"sql": "select id as other from a", "risks": ["x"] * 50}])
+    c = r["candidates"][0]
+    assert c["risks"] is None and "column names differ" in c["comparison"]["note"]
+    r = go(con, "select id from a", ["select id from a"], index_ddl="create index i on a(k)")
+    assert r["index"] is None and r["size"] is None

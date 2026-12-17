@@ -50,6 +50,9 @@ def _json_safe(v):
     return v
 
 
+MAX_RESULT_BYTES = 32 * 1024 * 1024  # per query result held in memory
+
+
 def run(con: sqlite3.Connection, sql: str, timeout=5.0, max_rows=1000, params=(), raw=False) -> dict:
     """`con` should already be read-only; the authorizer is a second wall, not the only one."""
     timeout, max_rows = check_limits(timeout, max_rows)
@@ -61,6 +64,15 @@ def run(con: sqlite3.Connection, sql: str, timeout=5.0, max_rows=1000, params=()
     with guarded(con, timeout):
         cur = con.execute(sql, params)  # sqlite3 refuses multiple statements in one execute
         cols = [d[0] for d in cur.description or []]
-        rows = cur.fetchmany(max_rows + 1)
+        rows, size, capped = [], 0, False
+        while len(rows) <= max_rows:
+            r = cur.fetchone()  # one row at a time: a row can be huge, so the cap is checked before the next is read
+            if r is None:
+                break
+            size += sum(len(v) if isinstance(v, (str, bytes)) else 8 for v in r)
+            rows.append(r)
+            if size > MAX_RESULT_BYTES:  # memory bound: stop reading, report as truncated
+                capped = True
+                break
     return {"columns": cols, "rows": [tuple(v if raw else _json_safe(v) for v in r) for r in rows[:max_rows]],
-            "truncated": len(rows) > max_rows, "ms": round((time.perf_counter() - t0) * 1000, 2)}
+            "truncated": len(rows) > max_rows or capped, "bytes_capped": capped, "ms": round((time.perf_counter() - t0) * 1000, 2)}

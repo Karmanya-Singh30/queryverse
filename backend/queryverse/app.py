@@ -175,7 +175,7 @@ def run_arena(id_: str, a: Arena):
 def _arena_summary(r):
     cs = r.get("candidates") or []
     return {"id": r.get("id"), "ts": r.get("ts"), "sql": r.get("sql"), "candidates": len(cs),
-            "same_on_this_data": sum(c["comparison"]["rankable"] for c in cs), "winner": (r.get("winner") or {}).get("label"),
+            "same_on_this_data": sum(c["comparison"]["verdict"] == "same_on_this_data" for c in cs), "same_within_float_tolerance": sum(c["comparison"]["verdict"] == "same_within_float_tolerance" for c in cs), "winner": (r.get("winner") or {}).get("label"),
             "runs": (r.get("limits") or {}).get("runs")}
 
 

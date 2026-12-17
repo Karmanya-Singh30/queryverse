@@ -5,7 +5,8 @@ Wording rule: a result is only ever "same on this data" (equal result multiset o
 Truncated, errored, timed-out or nondeterministic candidates are "not comparable" and are never ranked.
 Timing reuses bench.py (alternating warm runs, noisy and min-effect gates); no speedup is claimed without its verdict.
 """
-import math, os, platform, shutil, sqlite3, sys, tempfile, time
+import math
+import re, os, platform, shutil, sqlite3, sys, tempfile, time
 from collections import Counter
 import sqlglot
 from sqlglot import exp
@@ -17,6 +18,12 @@ from .plan import explain
 from .workspace import open_ro
 
 MAX_CANDIDATES, MAX_LABEL, TOTAL_BUDGET_S = 8, 80, 120.0
+MAX_ARENA_BYTES = 128 * 1024 * 1024  # all results held at once in one run
+
+
+def res_bytes(r):
+    return sum(len(v) if isinstance(v, (str, bytes)) else 8 for row in r["rows"] for v in row)
+
 FLOAT_TOL, MAX_FLOAT_TOL, SAMPLE_ROWS, SAMPLE_CHARS = 1e-9, 1e-3, 5, 100
 SAME, SAME_TOL, DIFFERENT, ORDER_DIFFERS, NOT_COMPARABLE = "same_on_this_data", "same_within_float_tolerance", "different", "order_differs", "not_comparable"
 WORDING = {
@@ -41,8 +48,17 @@ def _check_candidates(cands) -> list[dict]:
             raise Rejected(f"candidate {i + 1}: with_index must be a boolean and label a string")
         out.append({"sql": c["sql"], "label": lab[:MAX_LABEL] or f"candidate {i + 1}", "with_index": wi,
                     "source": c.get("source") if c.get("source") in ("generated", "user") else "user", "kind": str(c.get("kind", "user"))[:40],
-                    "risks": c.get("risks") if isinstance(c.get("risks"), list) else None})
+                    "risks": c["risks"] if isinstance(c.get("risks"), list) and len(c["risks"]) <= 10 and len(str(c["risks"])) <= 4000 else None})
     return out
+
+
+def _view_nondet(con, sql: str) -> list[str]:
+    """Nondeterministic functions inside views the query mentions (by name, so a few false hits are possible: that only makes it stricter)."""
+    out = set()
+    for name, vsql in con.execute("select name, sql from sqlite_master where type = 'view'").fetchall():
+        if vsql and re.search(r'\b' + re.escape(name) + r'\b', sql, re.I):
+            out |= set(rewrites.nondeterministic(vsql))
+    return sorted(out)
 
 
 def _has_order(sql: str) -> tuple[bool, bool]:
@@ -200,16 +216,23 @@ def arena(base: sqlite3.Connection, sql: str, candidates: list, index_ddl: str |
         raise Rejected("database too large for an arena copy")
     t_start = time.monotonic()
     left = lambda: TOTAL_BUDGET_S - (time.monotonic() - t_start)
+
+    def step(what):
+        """Seconds a single step may use; one wall-clock budget covers copies, index build, explain and bench."""
+        if left() < 0.5:
+            raise Rejected(f"arena time budget ({TOTAL_BUDGET_S:.0f}s) exhausted before {what}")
+        return min(timeout, left())
     d = tempfile.mkdtemp(prefix="qv-exp-")
     cons: list[sqlite3.Connection] = []
     try:
         pp, ip = os.path.join(d, "plain.db"), os.path.join(d, "indexed.db")
+        step("the copy")
         experiment._copy(base, pp)
         pc = open_ro(pp)
         cons.append(pc)
         try:
-            res_o = run(pc, sql, timeout, max_rows, raw=True)  # the original must itself pass the allowlist and run
-            plan_o = explain(pc, sql, timeout=timeout)
+            res_o = run(pc, sql, step("the original"), max_rows, raw=True)  # the original must itself pass the allowlist and run
+            plan_o = explain(pc, sql, timeout=step("the original plan"))
         except Rejected as e:
             raise Rejected(f"the original query failed: {e}") from e
         idx, ic, idx_size = None, None, None
@@ -222,29 +245,33 @@ def arena(base: sqlite3.Connection, sql: str, candidates: list, index_ddl: str |
                     i += 1
                 ddl = experiment._rename(ddl, f"{want}_qvexp{i}")
             name, table = experiment.validate_ddl(pc, ddl)
-            shutil.copyfile(pp, ip)
-            experiment.apply_ddl(ip, ddl, timeout)
-            ic = open_ro(ip)
-            cons.append(ic)
-            if name.lower() not in experiment._names(ic):
-                raise Rejected("index was not created")
-            idx_size = {**experiment._index_bytes(ip, name, experiment._bytes(pp)), "db_bytes_before": experiment._bytes(pp), "db_bytes_after": experiment._bytes(ip)}
-            idx = {"name": name, "table": table, "ddl": ddl, "renamed_from": renamed}
+            if any(c["with_index"] for c in cands):  # M5: always validated, built only if some candidate uses it
+                step("the index build")
+                shutil.copyfile(pp, ip)
+                experiment.apply_ddl(ip, ddl, step("the index build"))
+                ic = open_ro(ip)
+                cons.append(ic)
+                if name.lower() not in experiment._names(ic):
+                    raise Rejected("index was not created")
+                step("the size scan")
+                idx_size = {**experiment._index_bytes(ip, name, experiment._bytes(pp)), "db_bytes_before": experiment._bytes(pp), "db_bytes_after": experiment._bytes(ip)}
+                idx = {"name": name, "table": table, "ddl": ddl, "renamed_from": renamed}
         ordered, limit_no_order = _has_order(sql)
-        nd_orig = rewrites.nondeterministic(sql)
+        nd_orig = sorted(set(rewrites.nondeterministic(sql)) | set(_view_nondet(pc, sql)))
         out_c = []
+        total_bytes = res_bytes(res_o)
         for n, c in enumerate(cands):
             c = {**c, "id": f"c{n + 1}", "plan": None, "plan_diff": None, "error": None, "rows": None, "truncated": None, "bench": None}
             con = ic if c["with_index"] else pc
             try:
-                if left() < 1:
-                    raise Rejected("arena time budget exhausted before this candidate ran")
-                t = min(timeout, max(0.05, left()))
-                res = run(con, c["sql"], t, max_rows, raw=True)
-                c["plan"] = explain(con, c["sql"], timeout=t)
+                res = run(con, c["sql"], step("this candidate"), max_rows, raw=True)
+                total_bytes += res_bytes(res)
+                if total_bytes > MAX_ARENA_BYTES:
+                    raise Rejected("arena result memory cap reached; use fewer rows or columns")
+                c["plan"] = explain(con, c["sql"], timeout=step("this candidate's plan"))
                 c["rows"], c["truncated"], c["columns"], c["ms_first_run"] = len(res["rows"]), res["truncated"], res["columns"], res["ms"]
                 c["plan_diff"] = _plan_diff(plan_o, c["plan"])
-                nd = sorted(set(nd_orig) | set(rewrites.nondeterministic(c["sql"])))
+                nd = sorted(set(nd_orig) | set(rewrites.nondeterministic(c["sql"])) | set(_view_nondet(con, c["sql"])))
                 c["comparison"] = compare(res_o, res, ordered, nd, float_tol, _has_order(c["sql"])[0])
             except Rejected as e:
                 c["error"] = str(e)
@@ -252,6 +279,8 @@ def arena(base: sqlite3.Connection, sql: str, candidates: list, index_ddl: str |
             v = c["comparison"]["verdict"]
             c["comparison"]["rankable"] = v in (SAME, SAME_TOL)
             c["comparison"]["statement"] = WORDING[v]
+            if v in (SAME, SAME_TOL) and [x.lower() for x in c["columns"]] != [x.lower() for x in res_o["columns"]]:
+                c["comparison"]["note"] = f"column names differ: original {res_o['columns']}, candidate {c['columns']}; values compared by position"
             if limit_no_order and v != NOT_COMPARABLE:
                 c["comparison"]["note"] = "the original has LIMIT without ORDER BY: which rows it returns is unspecified"
             if runs is not None:

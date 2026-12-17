@@ -12,3 +12,20 @@ What QUERYVERSE does not guarantee, each stated with what was and was not tested
 - **Deleting a database on Windows.** Deletion removes the database folder including its history. Open handles block deletion on Windows, so handles are closed before it. Tested on Windows only; Linux CI runs the same tests but that platform's behavior with open handles is different.
 - **Upload cap.** Uploads are limited to 200 MB (HTTP 413 above it). The over-cap path is tested by lowering the cap to 1 KB; a real 200 MB upload was not tested. Experiments also refuse databases over 500 MB, and an index build may add at most 256 MB to the copy.
 - **Not a sandbox.** Single user, local, no authentication; bind to localhost. A query that spends a very long time inside one SQLite call cannot be interrupted before it returns.
+
+## Optimisation Arena: one measured example
+
+Run once on the generated `samples/shop.db` (2,000 customers, 50,000 orders), SQLite 3.45.3, 7 warm runs per candidate, on the author's Windows laptop. Your numbers will differ; these are warm-run medians on one machine, not a cold-cache or production measurement.
+
+Original: `select id from orders where customer_id in (select id from customers where id between 100 and 400)` returns 7,667 rows, median 5.0 ms.
+
+| Candidate | Result vs original | Median | Ratio | Rank |
+|---|---|---|---|---|
+| `EXISTS` rewrite | same on this data | 10.9 ms | 2.16x slower | none |
+| `JOIN` rewrite | same on this data | 8.7 ms | 1.74x slower | none |
+| same SQL + `create index on orders(customer_id)` | same on this data | 2.5 ms | 2.02x faster | 1 (+520 KB index) |
+| drops the filter (a wrong rewrite) | not comparable: result hit the 10,000-row cap | n/a | n/a | none |
+
+Read it as: on this data, this index helped and the rewrites did not. "Same on this data" is a comparison of result rows on this snapshot, not a proof that the queries are equivalent. The wrong rewrite was not caught as "different" because both results were truncated at the row cap, so equality was not checked; raise `max_rows` to compare large results.
+
+Bounds: one wall-clock budget (120 s) covers copies, index build, size scan, explain and benchmarks; a result held in memory is capped at 32 MB per query and 128 MB per arena run (a capped result is reported as truncated, hence not comparable).
