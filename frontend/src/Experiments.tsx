@@ -8,9 +8,9 @@ const bytes = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(2)} MB` : 
 const SIZE_NOTE: Record<string, string> = { dbstat: "measured with dbstat", file_size_delta: "file size after minus before" };
 
 function Equivalence({ e }: { e: Experiment }) {
-  if (e.truncated || e.multiset_equal === null) return <p className="verdict warn-t"><Icon d={I.warn} /> Not comparable: a result hit the row cap, so equivalence was not checked. Not ranked.</p>;
+  if (e.truncated || e.multiset_equal === null) return <p className="verdict warn-t"><Icon d={I.warn} /> Not comparable: a result hit the row cap, so the results were not compared. Not ranked.</p>;
   if (!e.multiset_equal) return <p className="verdict warn-t"><Icon d={I.warn} /> Results differ on this data. Not ranked.</p>;
-  return <p className="verdict">Equivalent on this data: both versions return the same rows as a multiset ({e.rows_after.toLocaleString()} rows). This is an empirical check on this data, not a proof.</p>;
+  return <p className="verdict">Same result on this data: both versions return the same rows as a multiset ({e.rows_after.toLocaleString()} rows). This is an empirical check on this data, not a proof.</p>;
 }
 
 function Stats({ b, a }: { b: Side; a: Side }) {
@@ -118,7 +118,7 @@ export default function Experiments({ db, sql, ddl, setDdl, timeout }: { db: str
               <li key={h.id}>
                 <button type="button" className="link" onClick={() => open(h.id)}>{h.index.name}</button>
                 <span className="muted num">{h.ts.replace("T", " ").replace("Z", " UTC")}</span>
-                <span>{h.multiset_equal === true ? "equivalent on this data" : h.multiset_equal === false ? "results differ" : "not comparable"}</span>
+                <span>{h.multiset_equal === true ? "same result on this data" : h.multiset_equal === false ? "results differ" : "not comparable"}</span>
                 {h.bench_verdict && <code>{h.bench_verdict}</code>}
                 <span className="muted num">{bytes(h.size.index_bytes)}</span>
                 {confirm === h.id ? (
