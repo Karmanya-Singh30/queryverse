@@ -6,7 +6,7 @@ from pathlib import Path
 
 MAX_RECORDS, MAX_RECORD_BYTES, MAX_PAGE = 200, 1 << 20, 200
 _ID = re.compile(r"[0-9a-f]{32}")
-SUMMARY = ("id", "ts", "sql", "index", "rows_before", "rows_after", "multiset_equal", "rankable", "truncated", "size", "bench_verdict")
+SUMMARY = ("id", "ts", "engine", "sql", "index", "rows_before", "rows_after", "multiset_equal", "rankable", "truncated", "size", "bench_verdict")
 
 
 class BadId(ValueError):

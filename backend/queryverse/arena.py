@@ -61,7 +61,8 @@ def _check_candidates(cands) -> list[dict]:
 def _view_nondet(con, sql: str) -> list[str]:
     """Nondeterministic functions inside views the query mentions (by name, so a few false hits are possible: that only makes it stricter)."""
     out = set()
-    for name, vsql in con.execute("select name, sql from sqlite_master where type = 'view'").fetchall():
+    q = "select name, sql from sqlite_master where type = 'view'" if rewrites._DIALECT.get() == "sqlite" else "select view_name, sql from duckdb_views() where not internal"
+    for name, vsql in con.execute(q).fetchall():
         if vsql and re.search(r'\b' + re.escape(name) + r'\b', sql, re.I):
             out |= set(rewrites.nondeterministic(vsql))
     return sorted(out)
@@ -70,7 +71,7 @@ def _view_nondet(con, sql: str) -> list[str]:
 def _has_order(sql: str) -> tuple[bool, bool]:
     """(root ORDER BY present, LIMIT without ORDER BY). Unparsable: assume ordered (the stricter comparison)."""
     try:
-        t = sqlglot.parse_one(sql, read="sqlite")
+        t = sqlglot.parse_one(sql, read=rewrites._DIALECT.get())
     except SqlglotError:
         return True, False
     order = bool(t.args.get("order"))  # also UNION/EXCEPT/INTERSECT roots, which are not exp.Select
@@ -79,7 +80,7 @@ def _has_order(sql: str) -> tuple[bool, bool]:
 
 def _complexity(sql: str) -> dict:
     try:
-        t = sqlglot.parse_one(sql, read="sqlite")
+        t = sqlglot.parse_one(sql, read=rewrites._DIALECT.get())
         return {"chars": len(sql), "nodes": sum(1 for _ in t.walk()), "subqueries": len(list(t.find_all(exp.Subquery))),
                 "joins": len(list(t.find_all(exp.Join)))}
     except SqlglotError:
@@ -198,13 +199,26 @@ def _rank(cands: list[dict], timed: bool) -> list[dict]:
 
 
 def environment(base, engine=None) -> dict:
-    return {"python": sys.version.split()[0], "sqlite_version": get_engine(engine).version, "platform": platform.platform(),
-            "cpu_count": os.cpu_count(), "page_size": base.execute("pragma page_size").fetchone()[0]}
+    eng = get_engine(engine)
+    env = {"python": sys.version.split()[0], "engine": eng.name, "engine_version": eng.version, "platform": platform.platform(), "cpu_count": os.cpu_count()}
+    if eng.name == "sqlite":
+        return {**env, "sqlite_version": eng.version, "page_size": base.execute("pragma page_size").fetchone()[0]}
+    from .engine_duckdb import MEMORY_LIMIT, THREADS
+    return {**env, "threads": THREADS, "memory_limit": MEMORY_LIMIT}
 
 
 def arena(base, sql: str, candidates: list, index_ddl: str | None = None, timeout=5.0, max_rows=10000,
           runs=None, float_tol=FLOAT_TOL, engine=None) -> dict:
-    """`base` is the read-only source handle. `runs` None = no benchmark, else 1..50 warm runs per candidate."""
+    """`base` is the read-only source handle. `runs` None = no benchmark, else 1..50 warm runs per candidate.
+    Engines without index experiments (DuckDB) get a rewrite-only arena: index candidates are refused, never faked."""
+    tok = rewrites._DIALECT.set(get_engine(engine).name)
+    try:
+        return _arena(base, sql, candidates, index_ddl, timeout, max_rows, runs, float_tol, engine)
+    finally:
+        rewrites._DIALECT.reset(tok)
+
+
+def _arena(base, sql, candidates, index_ddl, timeout, max_rows, runs, float_tol, engine) -> dict:
     timeout, max_rows = check_limits(timeout, max_rows)
     if runs is not None:
         bench.check_runs(runs)
@@ -215,10 +229,13 @@ def arena(base, sql: str, candidates: list, index_ddl: str | None = None, timeou
     if index_ddl is not None and (not isinstance(index_ddl, str) or not index_ddl.strip() or len(index_ddl) > MAX_DDL):
         raise Rejected(f"index_ddl must be 1..{MAX_DDL} characters")
     cands = _check_candidates(candidates)
-    if any(c["with_index"] for c in cands) and index_ddl is None:
-        raise Rejected("a candidate asks for the index but no index_ddl was given")
     eng = get_engine(engine)
-    eng.require("index_experiments")
+    if not eng.capabilities["index_experiments"]:
+        if index_ddl is not None or any(c["with_index"] for c in cands):
+            raise Rejected(f"index experiments are not supported on {eng.name}; only rewrite candidates can be run here")
+        eng.require("rewrites")
+    elif any(c["with_index"] for c in cands) and index_ddl is None:
+        raise Rejected("a candidate asks for the index but no index_ddl was given")
     if eng.db_bytes(base) > MAX_DB_BYTES:
         raise Rejected("database too large for an arena copy")
     t_start = time.monotonic()
@@ -239,7 +256,7 @@ def arena(base, sql: str, candidates: list, index_ddl: str | None = None, timeou
         cons.append(pc)
         try:
             res_o = run(pc, sql, step("the original"), max_rows, raw=True, engine=engine)  # the original must itself pass the allowlist and run
-            plan_o = explain(pc, sql, timeout=step("the original plan"), engine=engine)
+            plan_o = explain(pc, sql, timeout=step("the original plan"), engine=engine) if eng.name == "sqlite" else None  # EQP tree is SQLite-only; see plan_duckdb for DuckDB plans
         except Rejected as e:
             raise Rejected(f"the original query failed: {e}") from e
         idx, ic, idx_size = None, None, None
@@ -275,9 +292,9 @@ def arena(base, sql: str, candidates: list, index_ddl: str | None = None, timeou
                 total_bytes += res_bytes(res)
                 if total_bytes > MAX_ARENA_BYTES:
                     raise Rejected("arena result memory cap reached; use fewer rows or columns")
-                c["plan"] = explain(con, c["sql"], timeout=step("this candidate's plan"), engine=engine)
+                c["plan"] = explain(con, c["sql"], timeout=step("this candidate's plan"), engine=engine) if plan_o is not None else None
                 c["rows"], c["truncated"], c["columns"], c["ms_first_run"] = len(res["rows"]), res["truncated"], res["columns"], res["ms"]
-                c["plan_diff"] = _plan_diff(plan_o, c["plan"])
+                c["plan_diff"] = _plan_diff(plan_o, c["plan"]) if plan_o is not None else None
                 nd = sorted(set(nd_orig) | set(rewrites.nondeterministic(c["sql"])) | set(_view_nondet(con, c["sql"])))
                 c["comparison"] = compare(res_o, res, ordered, nd, float_tol, _has_order(c["sql"])[0])
             except Rejected as e:
@@ -307,7 +324,7 @@ def arena(base, sql: str, candidates: list, index_ddl: str | None = None, timeou
         ranking = _rank(out_c, runs is not None)
         tops = [r for r in ranking if r["rank"] == 1]
         winner = tops[0] if len(tops) == 1 else None
-        return {"original": {"sql": sql, "columns": res_o["columns"], "rows": len(res_o["rows"]), "truncated": res_o["truncated"],
+        return {"engine": eng.name, "engine_version": eng.version, "original": {"sql": sql, "columns": res_o["columns"], "rows": len(res_o["rows"]), "truncated": res_o["truncated"],
                              "ordered": ordered, "nondeterministic": nd_orig, "plan": plan_o, "ms_first_run": res_o["ms"]},
                 "candidates": out_c, "index": idx, "size": idx_size, "ranking": ranking,
                 "winner": {"label": winner["label"], "id": winner["id"], "reason": winner["reason"]} if winner else None,
@@ -318,7 +335,7 @@ def arena(base, sql: str, candidates: list, index_ddl: str | None = None, timeou
                            "max_candidates": MAX_CANDIDATES},
                 "seeds": {"random": None, "note": "no pseudo-random choices are made; benchmark run order alternates deterministically (see bench.order)"},
                 "equivalence_wording": "A candidate is called 'same on this data' only when its result multiset equals the original's on this snapshot; this is empirical, not a proof of equivalence.",
-                "bench_label": bench.LABEL if runs is not None else None, "environment": environment(base, engine), "sqlite_version": eng.version,
+                "bench_label": bench.LABEL if runs is not None else None, "environment": environment(base, engine), **({"sqlite_version": eng.version} if eng.name == "sqlite" else {}),
                 "elapsed_s": round(time.monotonic() - t_start, 2)}
     finally:
         for c in cons:

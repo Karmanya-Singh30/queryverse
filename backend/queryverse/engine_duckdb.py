@@ -22,7 +22,7 @@ def _duckdb():
 
 class DuckDbEngine(Engine):
     name = "duckdb"
-    capabilities = {"indexes": False, "explain_analyze": True, "index_experiments": False, "candidates": False, "rewrites": False, "schema": True}
+    capabilities = {"indexes": False, "explain_analyze": True, "index_experiments": False, "candidates": False, "rewrites": True, "schema": True}
 
     @property
     def Error(self):  # lazy: resolved only when duckdb is installed

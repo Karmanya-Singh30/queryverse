@@ -10,15 +10,18 @@ from sqlglot.errors import SqlglotError
 from sqlglot import exp
 from sqlglot.optimizer.simplify import simplify
 from . import execsql, plan
+from .engine import get_engine
 from .execsql import Rejected
 
+_DIALECT = contextvars.ContextVar("qv_rewrite_dialect", default="sqlite")  # sqlglot dialect of the engine being rewritten for; set per call by generate()/arena()
 _TIMEOUT = contextvars.ContextVar("qv_rewrite_timeout", default=5.0)  # the request's timeout, for the one data probe
 
 MAX_SQL = 20000
 CLAIM = "not verified: run it in the Arena to see whether the result is the same on this data"
 AREAS = ("null", "duplicates", "ordering", "floats", "nondeterministic")
 _NONDET_FUNCS = {"random", "rand", "randomblob", "current_timestamp", "current_date", "current_time",
-                 "localtimestamp", "changes", "total_changes", "last_insert_rowid"}
+                 "localtimestamp", "changes", "total_changes", "last_insert_rowid",
+                 "now", "today", "uuid", "gen_random_uuid", "current_localtimestamp", "current_localdate", "get_current_timestamp"}  # last row: DuckDB
 _NONDET_RE = re.compile(r"\b(" + "|".join(sorted(_NONDET_FUNCS)) + r")\b|'now'", re.I)
 
 
@@ -30,7 +33,7 @@ def parse(sql: str) -> exp.Select:
     if not isinstance(sql, str) or not sql.strip() or len(sql) > MAX_SQL:
         raise Rejected(f"sql must be 1..{MAX_SQL} characters")
     try:
-        t = sqlglot.parse_one(sql, read="sqlite")
+        t = sqlglot.parse_one(sql, read=_DIALECT.get())
     except SqlglotError as e:
         raise Rejected(f"cannot parse the query: {str(e)[:200]}") from e
     if not isinstance(t, exp.Select):
@@ -49,7 +52,7 @@ def _time_now(sql: str) -> set:
 def nondeterministic(sql: str) -> list[str]:
     """Names of nondeterministic functions/literals found. Parse failure falls back to a conservative text scan."""
     try:
-        t = sqlglot.parse_one(sql, read="sqlite")
+        t = sqlglot.parse_one(sql, read=_DIALECT.get())
     except SqlglotError:
         t = None
     if t is None:
@@ -116,7 +119,7 @@ def _tables(sel) -> list[exp.Table]:
 
 def _cols_of(con, table: exp.Table) -> set[str]:
     q = table.name.replace('"', '""')
-    return {r[1].lower() for r in con.execute(f'pragma table_info("{q}")')}
+    return {r[1].lower() for r in con.execute(f'pragma table_info("{q}")').fetchall()}
 
 
 def _bind_outer(x: exp.Expression, outer: exp.Select, inner: exp.Select, con) -> exp.Expression:
@@ -242,7 +245,7 @@ def _offset_to_keyset(tree, con):
         q.set("expressions", [key.copy()])
         q.set("limit", exp.Limit(expression=exp.Literal.number(1)))
         q.set("offset", exp.Offset(expression=exp.Literal.number(m - 1)))
-        rows = execsql.run(con, q.sql(dialect="sqlite"), _TIMEOUT.get(), 1, raw=True)["rows"]
+        rows = execsql.run(con, q.sql(dialect=_DIALECT.get()), _TIMEOUT.get(), 1, raw=True, engine=_DIALECT.get())["rows"]
         if not rows or rows[0][0] is None or isinstance(rows[0][0], (bytes, bytearray)):
             raise _Skip("no non-NULL sort key at the page boundary on this data")
         bound = exp.convert(rows[0][0])
@@ -256,7 +259,7 @@ def _simplify(tree, con):
         raise _Skip("no WHERE clause")
     t = tree.copy()
     new = simplify(t.args["where"].this.copy())
-    if new.sql(dialect="sqlite") == w.this.sql(dialect="sqlite"):
+    if new.sql(dialect=_DIALECT.get()) == w.this.sql(dialect=_DIALECT.get()):
         raise _Skip("no redundant predicate found")
     if isinstance(new, exp.Boolean) and new.this is True:
         t.set("where", None)
@@ -290,16 +293,25 @@ _SPECS = [
 ]
 
 
-def generate(sql: str, con=None, timeout: float = 5.0) -> dict:
+def generate(sql: str, con=None, timeout: float = 5.0, engine=None) -> dict:
     """-> {"alternatives": [...], "skipped": [{"kind", "reason"}], "original_nondeterministic": [...]}.
     With `con` (read-only), generated SQL is compile-checked through the SELECT allowlist and unqualified columns / keyset
     boundaries can be resolved; a candidate that does not compile is skipped, never returned."""
+    eng = get_engine(engine)
+    tok = _DIALECT.set(eng.name)  # sqlglot dialect names equal our engine names
+    try:
+        return _generate(sql, con, timeout, eng)
+    finally:
+        _DIALECT.reset(tok)
+
+
+def _generate(sql, con, timeout, eng) -> dict:
     tree = parse(sql)
     _TIMEOUT.set(timeout)
     if con is not None:
-        plan.explain(con, sql)  # the original must itself pass the allowlist
+        eng.explain(con, sql, timeout=timeout)  # the original must itself pass the allowlist
     out, skipped = [], []
-    base = tree.sql(dialect="sqlite")
+    base = tree.sql(dialect=_DIALECT.get())
     for kind, title, level, fn, notes in _SPECS:
         extra = {}
         try:
@@ -308,11 +320,11 @@ def generate(sql: str, con=None, timeout: float = 5.0) -> dict:
                 r, resolved = r
                 if not resolved:
                     extra = {"runnable": False, "template": True, "template_note": "contains :last_key; bind the last key of the previous page. Not runnable in the Arena."}
-            new_sql = r.sql(dialect="sqlite")
+            new_sql = r.sql(dialect=_DIALECT.get())
             if new_sql == base:
                 raise _Skip("rewrite produced identical SQL")
             if con is not None and extra.get("runnable", True):
-                plan.explain(con, new_sql)
+                eng.explain(con, new_sql, timeout=timeout)
         except _Skip as e:
             skipped.append({"kind": kind, "reason": str(e)})
             continue
@@ -332,7 +344,7 @@ def user_alternative(con, sql: str, label: str = "user alternative", original: s
         raise Rejected("incomplete statement")
     plan.explain(con, sql)
     try:
-        tree = sqlglot.parse_one(original, read="sqlite") if original else None
+        tree = sqlglot.parse_one(original, read=_DIALECT.get()) if original else None
     except SqlglotError:
         tree = None
     gen = {"null": "Unchecked: NULL handling of your alternative is compared on this data only.",

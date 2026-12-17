@@ -34,6 +34,12 @@ class Arena(Q):
     float_tol: float = arena.FLOAT_TOL
 
 
+class Bench(Q):
+    max_rows: int = 10000
+    sql: str = Field(max_length=experiment.MAX_SQL)
+    runs: StrictInt = 5
+
+
 def _con(id_):
     try:
         return ws.open_base(id_)
@@ -213,10 +219,26 @@ def delete_experiment(id_: str, exp_id: str):
 @app.post("/api/dbs/{id_}/rewrites")
 def get_rewrites(id_: str, q: Q):
     try:
-        _eng(id_, "rewrites")
-        return rewrites.generate(q.sql, _con(id_), q.timeout)
+        en = _eng(id_, "rewrites")
+        return rewrites.generate(q.sql, _con(id_), q.timeout, en)
     except execsql.Rejected as e:
         raise HTTPException(400, str(e))
+
+
+@app.post("/api/dbs/{id_}/benchmark")
+def run_benchmark(id_: str, b: Bench):
+    _heavy_slot()
+    con = None
+    try:
+        en = _eng(id_)
+        con = _con(id_)
+        return {"engine": en, **experiment.benchmark(con, b.sql, b.timeout, b.max_rows, b.runs, engine=en)}
+    except execsql.Rejected as ex:
+        raise HTTPException(400, str(ex))
+    finally:
+        if con is not None:
+            con.close()
+        _HEAVY.release()
 
 
 @app.post("/api/dbs/{id_}/arena")
@@ -224,7 +246,7 @@ def run_arena(id_: str, a: Arena):
     _heavy_slot()
     con = None
     try:
-        en = _eng(id_, "index_experiments")
+        en = _eng(id_, "rewrites")  # index candidates on an engine without index_experiments are refused inside arena()
         con = _con(id_)
         out = arena.arena(con, a.sql, a.candidates, a.index_ddl, a.timeout, a.max_rows, a.runs, a.float_tol, engine=en)
     except execsql.Rejected as ex:
@@ -239,7 +261,7 @@ def run_arena(id_: str, a: Arena):
 
 def _arena_summary(r):
     cs = r.get("candidates") or []
-    return {"id": r.get("id"), "ts": r.get("ts"), "sql": r.get("sql"), "candidates": len(cs),
+    return {"id": r.get("id"), "ts": r.get("ts"), "engine": r.get("engine") or "sqlite", "sql": r.get("sql"), "candidates": len(cs),
             "same_on_this_data": sum(c["comparison"]["verdict"] == "same_on_this_data" for c in cs), "same_within_float_tolerance": sum(c["comparison"]["verdict"] == "same_within_float_tolerance" for c in cs), "winner": (r.get("winner") or {}).get("label"),
             "runs": (r.get("limits") or {}).get("runs")}
 

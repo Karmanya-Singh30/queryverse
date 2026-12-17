@@ -3,7 +3,7 @@
 Runs are interleaved B,A,B,A... so slow drift (CPU clocks, other load) hits both sides alike. A speedup ratio is
 reported only when the two sides' min..max ranges do not overlap and neither side is noisy; otherwise the verdict says why not.
 """
-import math, statistics, time
+import math, os, statistics, time
 from .engine import get_engine
 from .execsql import Rejected, check_limits, guarded
 
@@ -26,7 +26,8 @@ def stats(ms: list[float]) -> dict:
     q = statistics.quantiles(s, n=4, method="inclusive") if len(s) > 1 else [s[0]] * 3
     return {"runs_ms": ms, "n": len(s), "median_ms": med, "min_ms": s[0], "max_ms": s[-1],
             "spread_ms": s[-1] - s[0], "iqr_ms": q[2] - q[0],
-            "mad_ms": statistics.median(abs(x - med) for x in s)}
+            "mad_ms": statistics.median(abs(x - med) for x in s),
+            "stdev_ms": statistics.stdev(s) if len(s) > 1 else 0.0, "spread_over_median": (s[-1] - s[0]) / med if med > 0 else None}
 
 
 def verdict(b: dict, a: dict) -> dict:
@@ -43,6 +44,20 @@ def verdict(b: dict, a: dict) -> dict:
         return {"verdict": f"{faster}_faster", "ranges_overlap": False, "median_ratio_faster_over_slower": round(r, 3),
                 "basis": "ratio of medians of warm runs; not a confidence interval"}
     return {"verdict": "inconclusive", "reason": "min..max ranges overlap", "ranges_overlap": True}
+
+
+def _meta(engine) -> dict:
+    """Which engine produced the numbers; DuckDB also reports its thread count and says variance is expected."""
+    e = get_engine(engine)
+    if e.name == "sqlite":
+        return {"engine": "sqlite", "engine_version": e.version, "sqlite_version": e.version}
+    from .engine_duckdb import THREADS
+    return {"engine": e.name, "engine_version": e.version, "threads": THREADS, "cpu_count": os.cpu_count(),
+            "variance_note": f"{e.name} runs each query on up to {THREADS} threads, so run-to-run variance is expected; judge by the spread, not one number"}
+
+
+def _warmup(engine) -> int:
+    return WARMUP if get_engine(engine).name == "sqlite" else 1  # one discarded warm-up run on DuckDB
 
 
 def _once(con, sql, timeout, max_rows, engine=None) -> float:
@@ -63,7 +78,8 @@ def bench(before, after, sql: str, runs: int, timeout=5.0, max_rows=10000,
     t_end = time.monotonic() + min(MAX_TOTAL_S, max(0.1, budget))
     sides, order, ms = {"before": before, "after": after}, [], {"before": [], "after": []}
     stopped = None
-    for i in range(WARMUP + runs):
+    warm = _warmup(engine)
+    for i in range(warm + runs):
         left = t_end - time.monotonic()
         if left < 0.05:
             stopped = "time budget exhausted"
@@ -77,16 +93,48 @@ def bench(before, after, sql: str, runs: int, timeout=5.0, max_rows=10000,
                     raise  # the caller's own timeout, row cap or statement error
                 stopped = "time budget exhausted"
                 break
-            if i >= WARMUP:
+            if i >= warm:
                 ms[name].append(t); order.append(name[0].upper())
         if stopped:
             break
     n = min(len(ms["before"]), len(ms["after"]))
     if n == 0:
-        return {"label": LABEL, "verdict": "inconclusive", "reason": stopped or "no timed runs", "sqlite_version": get_engine(engine).version}
+        return {"label": LABEL, "verdict": "inconclusive", "reason": stopped or "no timed runs", **_meta(engine)}
     b, a = stats(ms["before"][:n]), stats(ms["after"][:n])
-    out = {"label": LABEL, "sqlite_version": get_engine(engine).version, "runs_requested": runs, "runs_completed": n,
-           "warmup_runs": WARMUP, "order": "".join(order), "before": b, "after": a, **verdict(b, a)}
+    out = {"label": LABEL, **_meta(engine), "runs_requested": runs, "runs_completed": n,
+           "warmup_runs": warm, "order": "".join(order), "before": b, "after": a, **verdict(b, a)}
     if stopped or n < runs:
         out["note"] = stopped or "stopped early"
+    return out
+
+
+def bench_one(con, sql: str, runs: int, timeout=5.0, max_rows=10000, budget: float = MAX_TOTAL_S, engine=None) -> dict:
+    """Warm-run timing of ONE query on `con` (callers pass a disposable copy): discarded warm-up(s), then `runs` timed runs.
+    Reports median/min/max and spread; never a speedup claim (comparing two queries is the Arena's job)."""
+    runs = check_runs(runs)
+    timeout, max_rows = check_limits(timeout, max_rows)
+    t_end, warm, ms, stopped = time.monotonic() + min(MAX_TOTAL_S, max(0.1, budget)), _warmup(engine), [], None
+    for i in range(warm + runs):
+        if t_end - time.monotonic() < 0.05:
+            stopped = "time budget exhausted"
+            break
+        clamped = t_end - time.monotonic() < timeout
+        try:
+            t = _once(con, sql, max(0.05, min(timeout, t_end - time.monotonic())), max_rows, engine)
+        except Rejected:
+            if not clamped:
+                raise
+            stopped = "time budget exhausted"
+            break
+        if i >= warm:
+            ms.append(t)
+    out = {"label": LABEL, **_meta(engine), "runs_requested": runs, "runs_completed": len(ms), "warmup_runs": warm}
+    if not ms:
+        return {**out, "verdict": "inconclusive", "reason": stopped or "no timed runs"}
+    st = stats(ms)
+    noisy = st["median_ms"] <= 0 or st["spread_ms"] / st["median_ms"] > NOISY
+    out.update(st, noise="noisy" if noisy else "stable",
+               note=f"spread/median {'above' if noisy else 'within'} {NOISY}; this is one query's timing, with no speedup claim")
+    if stopped:
+        out["stopped"] = stopped
     return out

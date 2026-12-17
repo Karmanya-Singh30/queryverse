@@ -131,7 +131,7 @@ def test_explain_and_copy(db, ro, tmp_path):
 
 
 def test_unsupported_capabilities():
-    for cap in ("indexes", "index_experiments", "candidates", "rewrites"):
+    for cap in ("indexes", "index_experiments", "candidates"):
         with pytest.raises(Rejected):
             E.require(cap)
     E.require("explain_analyze")

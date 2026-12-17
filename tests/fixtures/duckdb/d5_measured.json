@@ -1,0 +1,254 @@
+{
+ "machine": {
+  "platform": "Windows-11-10.0.26300-SP0",
+  "cpu_count": 16,
+  "python": "3.12.4",
+  "duckdb": "2.0.1",
+  "threads_used": 2
+ },
+ "rows": 2000000,
+ "query": "select cust_id, count(*) n, sum(amount) s from orders where cust_id in (select id from vip) group by cust_id",
+ "generated_at": "2026-12-17T16:58:57Z",
+ "benchmark": {
+  "sql": "select cust_id, count(*) n, sum(amount) s from orders where cust_id in (select id from vip) group by cust_id",
+  "label": "warm runs, same process, page cache warm: not a cold-cache or production measurement",
+  "engine": "duckdb",
+  "engine_version": "2.0.1",
+  "threads": 2,
+  "cpu_count": 16,
+  "variance_note": "duckdb runs each query on up to 2 threads, so run-to-run variance is expected; judge by the spread, not one number",
+  "runs_requested": 10,
+  "runs_completed": 10,
+  "warmup_runs": 1,
+  "runs_ms": [
+   8.5251,
+   8.7605,
+   15.2279,
+   16.3848,
+   17.4099,
+   19.125,
+   18.0732,
+   16.5674,
+   16.758,
+   16.3387
+  ],
+  "n": 10,
+  "median_ms": 16.4761,
+  "min_ms": 8.5251,
+  "max_ms": 19.125,
+  "spread_ms": 10.5999,
+  "iqr_ms": 1.7413249999999998,
+  "mad_ms": 1.0910000000000002,
+  "stdev_ms": 3.6731354814381674,
+  "spread_over_median": 0.6433500646390833,
+  "noise": "noisy",
+  "note": "spread/median above 0.5; this is one query's timing, with no speedup claim"
+ },
+ "rewrites_skipped": [
+  {
+   "kind": "not_in_to_not_exists",
+   "reason": "no IN-subquery directly in the WHERE clause under NOT"
+  },
+  {
+   "kind": "distinct_to_group_by",
+   "reason": "no DISTINCT"
+  },
+  {
+   "kind": "offset_to_keyset",
+   "reason": "no OFFSET"
+  },
+  {
+   "kind": "simplify_predicates",
+   "reason": "no redundant predicate found"
+  }
+ ],
+ "arena": {
+  "winner": null,
+  "co_winners": null,
+  "winner_note": "no candidate is both comparable (same result on this data) and faster by the benchmark's own gates; no winner is declared",
+  "ranking": [
+   {
+    "label": "IN-subquery to EXISTS",
+    "id": "c1",
+    "rank": null,
+    "reason": "no ranking: 3.772x SLOWER than the original (ratio of warm-run medians; ranges do not overlap)"
+   },
+   {
+    "label": "IN-subquery to JOIN on DISTINCT keys",
+    "id": "c2",
+    "rank": null,
+    "reason": "no ranking: no timing claim: spread/median above 0.5 on: before; no speedup claimed"
+   }
+  ],
+  "limits": {
+   "timeout_s": 20,
+   "max_rows": 10000,
+   "runs": 10,
+   "float_tolerance": 1e-09,
+   "total_budget_s": 120.0,
+   "max_candidates": 8
+  },
+  "environment": {
+   "python": "3.12.4",
+   "engine": "duckdb",
+   "engine_version": "2.0.1",
+   "platform": "Windows-11-10.0.26300-SP0",
+   "cpu_count": 16,
+   "threads": 2,
+   "memory_limit": "512MB"
+  },
+  "elapsed_s": 1.62,
+  "candidates": [
+   {
+    "label": "IN-subquery to EXISTS",
+    "sql": "SELECT cust_id, COUNT(*) AS n, SUM(amount) AS s FROM orders WHERE EXISTS(SELECT 1 FROM vip WHERE id = orders.cust_id) GROUP BY cust_id",
+    "comparison": {
+     "verdict": "same_within_float_tolerance",
+     "reason": "equal after rounding floats to 10 significant digits (float_tol=1e-09)",
+     "float_tolerance_used": true,
+     "tolerance": 1e-09,
+     "rankable": true,
+     "statement": "Same result on this data within a float tolerance (non-float values exactly equal). Not a proof of equivalence."
+    },
+    "rank": null,
+    "bench": {
+     "label": "warm runs, same process, page cache warm: not a cold-cache or production measurement",
+     "engine": "duckdb",
+     "engine_version": "2.0.1",
+     "threads": 2,
+     "cpu_count": 16,
+     "variance_note": "duckdb runs each query on up to 2 threads, so run-to-run variance is expected; judge by the spread, not one number",
+     "runs_requested": 10,
+     "runs_completed": 10,
+     "warmup_runs": 1,
+     "order": "ABBAABBAABBAABBAABBA",
+     "before": {
+      "runs_ms": [
+       19.353,
+       17.053,
+       15.5098,
+       18.6551,
+       16.3157,
+       19.6525,
+       19.0437,
+       19.4328,
+       15.8003,
+       17.3767
+      ],
+      "n": 10,
+      "median_ms": 18.015900000000002,
+      "min_ms": 15.5098,
+      "max_ms": 19.6525,
+      "spread_ms": 4.1427,
+      "iqr_ms": 2.775649999999999,
+      "mad_ms": 1.376999999999999,
+      "stdev_ms": 1.5974991505475054,
+      "spread_over_median": 0.229946880255774
+     },
+     "after": {
+      "runs_ms": [
+       64.4092,
+       69.947,
+       71.7366,
+       51.736,
+       65.2068,
+       65.7055,
+       65.9736,
+       71.2529,
+       75.2281,
+       73.6608
+      ],
+      "n": 10,
+      "median_ms": 67.9603,
+      "min_ms": 51.736,
+      "max_ms": 75.2281,
+      "spread_ms": 23.4921,
+      "iqr_ms": 6.284199999999984,
+      "mad_ms": 3.421849999999999,
+      "stdev_ms": 6.704587219749044,
+      "spread_over_median": 0.34567387136313404
+     },
+     "verdict": "before_faster",
+     "ranges_overlap": false,
+     "median_ratio_faster_over_slower": 3.772,
+     "basis": "ratio of medians of warm runs; not a confidence interval"
+    },
+    "error": null
+   },
+   {
+    "label": "IN-subquery to JOIN on DISTINCT keys",
+    "sql": "SELECT cust_id, COUNT(*) AS n, SUM(amount) AS s FROM orders JOIN (SELECT DISTINCT id AS qv_k FROM vip) AS qv_in ON qv_in.qv_k = cust_id GROUP BY cust_id",
+    "comparison": {
+     "verdict": "same_within_float_tolerance",
+     "reason": "equal after rounding floats to 10 significant digits (float_tol=1e-09)",
+     "float_tolerance_used": true,
+     "tolerance": 1e-09,
+     "rankable": true,
+     "statement": "Same result on this data within a float tolerance (non-float values exactly equal). Not a proof of equivalence."
+    },
+    "rank": null,
+    "bench": {
+     "label": "warm runs, same process, page cache warm: not a cold-cache or production measurement",
+     "engine": "duckdb",
+     "engine_version": "2.0.1",
+     "threads": 2,
+     "cpu_count": 16,
+     "variance_note": "duckdb runs each query on up to 2 threads, so run-to-run variance is expected; judge by the spread, not one number",
+     "runs_requested": 10,
+     "runs_completed": 10,
+     "warmup_runs": 1,
+     "order": "ABBAABBAABBAABBAABBA",
+     "before": {
+      "runs_ms": [
+       18.6869,
+       18.96,
+       16.4979,
+       17.6689,
+       17.5615,
+       16.2143,
+       20.0348,
+       25.8812,
+       17.0974,
+       19.411
+      ],
+      "n": 10,
+      "median_ms": 18.1779,
+      "min_ms": 16.2143,
+      "max_ms": 25.8812,
+      "spread_ms": 9.666899999999998,
+      "iqr_ms": 2.084825000000002,
+      "mad_ms": 1.1568000000000005,
+      "stdev_ms": 2.7844297818204873,
+      "spread_over_median": 0.531794101628901
+     },
+     "after": {
+      "runs_ms": [
+       17.2565,
+       16.6851,
+       18.9411,
+       19.0871,
+       16.3193,
+       19.9618,
+       21.5345,
+       18.4403,
+       23.8404,
+       16.0158
+      ],
+      "n": 10,
+      "median_ms": 18.6907,
+      "min_ms": 16.0158,
+      "max_ms": 23.8404,
+      "spread_ms": 7.8246,
+      "iqr_ms": 2.9151750000000014,
+      "mad_ms": 1.7199000000000009,
+      "stdev_ms": 2.47711272315618,
+      "spread_over_median": 0.41863600614209207
+     },
+     "verdict": "noisy",
+     "reason": "spread/median above 0.5 on: before; no speedup claimed"
+    },
+    "error": null
+   }
+  ]
+ }
+}

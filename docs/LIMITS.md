@@ -41,3 +41,8 @@ Original: `select id from orders where customer_id in (select id from customers 
 Read it as: on this data, this index helped and the rewrites did not. "Same on this data" is a comparison of result rows on this snapshot, not a proof that the queries are equivalent. The wrong rewrite was not caught as "different" because both results were truncated at the row cap, so equality was not checked; raise `max_rows` to compare large results.
 
 Bounds: one wall-clock budget (120 s) covers copies, index build, size scan, explain and benchmarks; a result held in memory is capped at 32 MB per query and 128 MB per arena run (a capped result is reported as truncated, hence not comparable).
+
+## DuckDB benchmark and arena (D5)
+- Benchmark (`POST /benchmark`) and the Arena run on a disposable copy, through the DuckDB sandbox and timeout. One discarded warm-up, then N timed warm runs; median/min/max, stdev and spread/median are reported with the thread count. DuckDB is multi-threaded, so run-to-run variance is expected; a speedup is claimed only under the same noise gates as SQLite.
+- The DuckDB Arena is rewrite-only: index candidates and `index_ddl` are refused ("not supported on duckdb"), never simulated. Results are "same on this data", never "equivalent". Plan diffs are not produced on DuckDB (the plan is available via `/plan`).
+- Measured numbers: `tests/fixtures/duckdb/d5_measured.json` (one machine, one run; reproduce with `d5_measure.py`).

@@ -142,7 +142,8 @@ def test_query_memory_cap(client):  # the one-line recursive zeroblob repro, 100
 def test_strict_id_format(client):
     c, d = client
     assert c.get(f"/api/dbs/{d}/arena").status_code == 200
-    for bad in ("x%5C..%5C" + d, "..", "%2e%2e", "C:", d.upper(), d + "0", d[:-1], "x%5C..%5C" + d.upper()):
+    # an all-digit id (about 2% of ids) is its own uppercase form, which is the valid id and so correctly 200: that was the flake
+    for bad in ("x%5C..%5C" + d, "..", "%2e%2e", "C:", d + "0", d[:-1], "x%5C..%5C" + d.upper(), *([d.upper()] if d.upper() != d else [])):
         for m, u in (("get", f"/api/dbs/{bad}/arena"), ("get", f"/api/dbs/{bad}/schema"), ("delete", f"/api/dbs/{bad}")):
             r = getattr(c, m)(u)
             assert r.status_code in (404, 405), (bad, m, r.status_code)

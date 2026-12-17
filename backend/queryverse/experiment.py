@@ -84,6 +84,32 @@ def sweep_stale(max_age_s=3600) -> int:
     return n
 
 
+def benchmark(base, sql: str, timeout=5.0, max_rows=10000, runs=5, engine=None) -> dict:
+    """Warm-run timing of one query on a disposable copy of the database (never the base); same sandbox and timeout as /query."""
+    timeout, max_rows = check_limits(timeout, max_rows)
+    bench.check_runs(runs)
+    if not isinstance(sql, str) or not sql.strip() or len(sql) > MAX_SQL:
+        raise Rejected(f"sql must be 1..{MAX_SQL} characters")
+    eng = get_engine(engine)
+    if eng.db_bytes(base) > MAX_DB_BYTES:
+        raise Rejected("database too large for a benchmark copy")
+    eng.check_sql(sql)
+    d = tempfile.mkdtemp(prefix="qv-exp-")
+    con = None
+    try:
+        p = os.path.join(d, "bench.db")
+        _copy(base, p, engine)
+        con = open_ro(p, engine)
+        return {"sql": sql, **bench.bench_one(con, sql, runs, timeout, max_rows, engine=engine)}
+    finally:
+        if con is not None:
+            try:
+                con.close()
+            except Exception:
+                pass
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def experiment(base, sql: str, ddl: str, timeout=5.0, max_rows=1000, runs=None, engine=None) -> dict:
     """`base` is the read-only source handle. `runs` (None = off, else 1..50) adds a warm-run benchmark on the two copies."""
     timeout, max_rows = check_limits(timeout, max_rows)
@@ -130,7 +156,7 @@ def experiment(base, sql: str, ddl: str, timeout=5.0, max_rows=1000, runs=None, 
                "rows_before": len(res_before["rows"]), "rows_after": len(res_after["rows"]),
                "truncated": not comparable, "multiset_equal": equal,
                "rankable": equal is True,  # mismatch or truncated: never rank
-               "sqlite_version": eng.version,
+               "engine": eng.name, "sqlite_version": eng.version,
                "size": {**_index_bytes(ap, name, _bytes(bp), engine), "db_bytes_before": _bytes(bp), "db_bytes_after": _bytes(ap)}}
         if equal is False:
             out["warning"] = "result multisets differ on this data; candidate must not be ranked"

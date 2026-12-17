@@ -28,7 +28,7 @@ def html(rec: dict) -> str:
     return ("<!doctype html><html lang=en><head><meta charset=utf-8><title>QUERYVERSE arena report</title>"
             f"<style>{CSS}</style></head><body><h1>QUERYVERSE optimisation arena report</h1>"
             f"<p class=warn>{e(rec.get('equivalence_wording', ''))}</p>"
-            f"<p>Run {e(str(rec.get('id')))} at {e(str(rec.get('ts')))}. SQLite {e(str(rec.get('sqlite_version')))}.</p>"
+            f"<p>Run {e(str(rec.get('id')))} at {e(str(rec.get('ts')))}. {e({'duckdb': 'DuckDB'}.get(rec.get('engine'), 'SQLite'))} {e(str(rec.get('engine_version') or rec.get('sqlite_version')))}.</p>"
             f"<h2>Original</h2><pre>{e(rec.get('sql', ''))}</pre>{_kv({k: o.get(k) for k in ('columns', 'rows', 'truncated', 'ordered', 'nondeterministic')})}"
             f"<h2>Result</h2><p>{e('Winner: ' + w['label'] + ' (' + w['reason'] + ')' if w else rec.get('winner_note') or 'no winner')}</p>"
             f"<h2>Candidates</h2><table><tr><th>id</th><th>candidate</th><th>result vs original</th><th>rank</th><th>plan diff</th><th>raw benchmark</th><th>trade-offs</th><th>error</th></tr>{rows}</table>"
