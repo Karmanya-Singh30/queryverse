@@ -1,5 +1,6 @@
 """CSV ingestion (hostile input) and schema inspection."""
-import csv, re, shutil, sqlite3
+import csv, re, shutil
+from .engine import get_engine
 from .workspace import Workspace
 
 MAX_CSV_ROWS = 1_000_000
@@ -49,7 +50,7 @@ def add_csv(ws: Workspace, path, table="data") -> str:
     types = ["INTEGER" if o["INTEGER"] else "REAL" if o["REAL"] else "TEXT" for o in ok]
     conv = {"INTEGER": int, "REAL": float, "TEXT": str}
     id_, d = ws._new()
-    con = sqlite3.connect(d / "base.db")
+    con = get_engine("sqlite").create(d / "base.db")
     try:
         t = _ident(table, "data")
         cols = ",".join('"%s" %s' % (n, k) for n, k in zip(names, types))
@@ -59,6 +60,7 @@ def add_csv(ws: Workspace, path, table="data") -> str:
             ([(conv[k](v) if v != "" else None) for v, k in zip(row, types)] for row in _rows(path, len(names))),
         )
         con.commit()
+        ws.set_meta(d, "sqlite")
     except Exception:
         con.close()
         shutil.rmtree(d, ignore_errors=True)  # no half-made DB left in ws.list()
@@ -67,7 +69,7 @@ def add_csv(ws: Workspace, path, table="data") -> str:
     return id_
 
 
-def schema(con: sqlite3.Connection) -> list[dict]:
+def schema(con) -> list[dict]:
     out = []
     for name, sql in con.execute("select name, sql from sqlite_master where type='table' and name not like 'sqlite_%' order by name"):
         q = name.replace('"', '""')

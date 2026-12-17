@@ -1,6 +1,5 @@
 """Findings from the plan tree + index inspection. Plan text and schema only; no cost claims (SQLite gives none)."""
 import re
-import sqlite3
 import sqlglot
 from sqlglot import exp
 from .execsql import Rejected
@@ -19,7 +18,7 @@ def _target(detail: str, names) -> str | None:
     return None
 
 
-def indexes(con: sqlite3.Connection) -> list[dict]:
+def indexes(con) -> list[dict]:
     out = []
     for (t,) in con.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name"):
         q = t.replace('"', '""')
@@ -74,7 +73,7 @@ def findings(tree: list[dict], tables: set[str], aliases: dict[str, str] | None 
     return out
 
 
-def diagnose(con: sqlite3.Connection, sql: str, timeout=5.0) -> dict:
+def diagnose(con, sql: str, timeout=5.0) -> dict:
     tree = explain(con, sql, timeout=timeout)
     tables = _tables(con)
     try:

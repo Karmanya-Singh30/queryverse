@@ -6,7 +6,7 @@ Truncated, errored, timed-out or nondeterministic candidates are "not comparable
 Timing reuses bench.py (alternating warm runs, noisy and min-effect gates); no speedup is claimed without its verdict.
 """
 import gc, json, math
-import re, os, platform, shutil, sqlite3, sys, tempfile, time
+import re, os, platform, shutil, sys, tempfile, time
 from collections import Counter
 import sqlglot
 from sqlglot import exp
@@ -15,6 +15,7 @@ from . import bench, experiment, rewrites
 from .execsql import Rejected, check_limits, run, _json_safe
 from .experiment import MAX_DB_BYTES, MAX_DDL, MAX_SQL, _multiset
 from .plan import explain
+from .engine import get_engine
 from .workspace import open_ro
 
 MAX_CANDIDATES, MAX_LABEL, TOTAL_BUDGET_S = 8, 80, 120.0
@@ -197,11 +198,11 @@ def _rank(cands: list[dict], timed: bool) -> list[dict]:
 
 
 def environment(base) -> dict:
-    return {"python": sys.version.split()[0], "sqlite_version": sqlite3.sqlite_version, "platform": platform.platform(),
+    return {"python": sys.version.split()[0], "sqlite_version": get_engine().version, "platform": platform.platform(),
             "cpu_count": os.cpu_count(), "page_size": base.execute("pragma page_size").fetchone()[0]}
 
 
-def arena(base: sqlite3.Connection, sql: str, candidates: list, index_ddl: str | None = None, timeout=5.0, max_rows=10000,
+def arena(base, sql: str, candidates: list, index_ddl: str | None = None, timeout=5.0, max_rows=10000,
           runs=None, float_tol=FLOAT_TOL) -> dict:
     """`base` is the read-only source handle. `runs` None = no benchmark, else 1..50 warm runs per candidate."""
     timeout, max_rows = check_limits(timeout, max_rows)
@@ -216,8 +217,7 @@ def arena(base: sqlite3.Connection, sql: str, candidates: list, index_ddl: str |
     cands = _check_candidates(candidates)
     if any(c["with_index"] for c in cands) and index_ddl is None:
         raise Rejected("a candidate asks for the index but no index_ddl was given")
-    pages = base.execute("pragma page_count").fetchone()[0] * base.execute("pragma page_size").fetchone()[0]
-    if pages > MAX_DB_BYTES:
+    if get_engine().db_bytes(base) > MAX_DB_BYTES:
         raise Rejected("database too large for an arena copy")
     t_start = time.monotonic()
     left = lambda: TOTAL_BUDGET_S - (time.monotonic() - t_start)
@@ -228,7 +228,7 @@ def arena(base: sqlite3.Connection, sql: str, candidates: list, index_ddl: str |
             raise Rejected(f"arena time budget ({TOTAL_BUDGET_S:.0f}s) exhausted before {what}")
         return min(timeout, left())
     d = tempfile.mkdtemp(prefix="qv-exp-")
-    cons: list[sqlite3.Connection] = []
+    cons: list = []
     try:
         pp, ip = os.path.join(d, "plain.db"), os.path.join(d, "indexed.db")
         step("the copy")
@@ -316,13 +316,13 @@ def arena(base: sqlite3.Connection, sql: str, candidates: list, index_ddl: str |
                            "max_candidates": MAX_CANDIDATES},
                 "seeds": {"random": None, "note": "no pseudo-random choices are made; benchmark run order alternates deterministically (see bench.order)"},
                 "equivalence_wording": "A candidate is called 'same on this data' only when its result multiset equals the original's on this snapshot; this is empirical, not a proof of equivalence.",
-                "bench_label": bench.LABEL if runs is not None else None, "environment": environment(base), "sqlite_version": sqlite3.sqlite_version,
+                "bench_label": bench.LABEL if runs is not None else None, "environment": environment(base), "sqlite_version": get_engine().version,
                 "elapsed_s": round(time.monotonic() - t_start, 2)}
     finally:
         for c in cons:
             try:
                 c.close()
-            except sqlite3.Error:
+            except get_engine().Error:
                 pass
         shutil.rmtree(d, ignore_errors=True)
         if os.path.exists(d):

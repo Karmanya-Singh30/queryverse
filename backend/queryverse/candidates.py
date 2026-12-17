@@ -1,5 +1,4 @@
 """Candidate CREATE INDEX statements from query structure (sqlglot) + plan findings + schema. Generates strings only; runs nothing."""
-import sqlite3
 from sqlglot import exp
 from .diagnose import alias_map, diagnose, indexes, parse_select
 from .execsql import Rejected
@@ -49,7 +48,7 @@ def _covered(cols, existing):
     return any(not e["partial"] and e["columns"][: len(cols)] == cols for e in existing)
 
 
-def candidates(con: sqlite3.Connection, sql: str, timeout=5.0) -> dict:
+def candidates(con, sql: str, timeout=5.0) -> dict:
     tree = parse_select(sql)  # Rejected on unparseable / non-SELECT
     d = diagnose(con, sql, timeout=timeout)
     schema = {t: [(r[1], (r[2] or "").upper(), r[5]) for r in con.execute(f"pragma table_info({q(t)})")]

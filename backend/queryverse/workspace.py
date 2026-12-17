@@ -1,14 +1,11 @@
 """Workspace: imported DBs live as base.db copies; originals are only ever opened mode=ro."""
-import re, shutil, sqlite3, uuid
+import json, re, shutil, uuid
 from pathlib import Path
+from .engine import DEFAULT, get_engine
 
 
-def open_ro(path) -> sqlite3.Connection:
-    con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
-    con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 10_000_000)  # zeroblob/printf/replace blowups error out instead of eating RAM
-    con.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
-    con.execute("pragma trusted_schema=off")  # views/triggers in an untrusted file can't call unsafe functions
-    return con
+def open_ro(path, engine=None):
+    return get_engine(engine).open_ro(path)
 
 
 class Workspace:
@@ -22,17 +19,26 @@ class Workspace:
         d.mkdir()
         return id_, d
 
+    def set_meta(self, d: Path, engine: str = DEFAULT) -> None:
+        get_engine(engine)  # unknown engine fails before anything is recorded
+        (d / "meta.json").write_text(json.dumps({"engine": engine}))
+
+    def engine_name(self, id_: str) -> str:
+        """Engine stored with the db; workspaces made before engines existed have no meta and read as sqlite."""
+        try:
+            return json.loads((self.base_path(id_).parent / "meta.json").read_text()).get("engine") or DEFAULT
+        except (OSError, ValueError, AttributeError):
+            return DEFAULT
+
     def add_sqlite(self, src) -> str:
         """Copy via the backup API from a read-only handle, so src is never opened for write."""
+        eng = get_engine("sqlite")
         id_, d = self._new()
-        s = open_ro(src)
+        s = eng.open_ro(src)
         try:
             s.execute("select count(*) from sqlite_master")  # fails early if not a database
-            dst = sqlite3.connect(d / "base.db")
-            try:
-                s.backup(dst)
-            finally:
-                dst.close()
+            eng.copy(s, d / "base.db")
+            self.set_meta(d, "sqlite")
         except Exception:
             shutil.rmtree(d, ignore_errors=True)
             raise
@@ -48,8 +54,8 @@ class Workspace:
             raise KeyError(id_)
         return p
 
-    def open_base(self, id_: str) -> sqlite3.Connection:
-        return open_ro(self.base_path(id_))
+    def open_base(self, id_: str):
+        return open_ro(self.base_path(id_), self.engine_name(id_))
 
     def experiment_copy(self, id_: str) -> tuple[str, Path]:
         """Disposable writable copy for index/rewrite experiments."""

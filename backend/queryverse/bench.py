@@ -3,7 +3,8 @@
 Runs are interleaved B,A,B,A... so slow drift (CPU clocks, other load) hits both sides alike. A speedup ratio is
 reported only when the two sides' min..max ranges do not overlap and neither side is noisy; otherwise the verdict says why not.
 """
-import math, sqlite3, statistics, time
+import math, statistics, time
+from .engine import get_engine
 from .execsql import Rejected, check_limits, guarded
 
 MAX_RUNS, WARMUP, MIN_RUNS_FOR_VERDICT = 50, 2, 5
@@ -54,7 +55,7 @@ def _once(con, sql, timeout, max_rows) -> float:
     return dt / 1e6
 
 
-def bench(before: sqlite3.Connection, after: sqlite3.Connection, sql: str, runs: int, timeout=5.0, max_rows=10000,
+def bench(before, after, sql: str, runs: int, timeout=5.0, max_rows=10000,
           sql_after: str | None = None, budget: float = MAX_TOTAL_S) -> dict:
     """`sql_after` (default: same SQL) lets the Arena time a rewrite on the `after` side; `budget` can only shorten MAX_TOTAL_S."""
     runs = check_runs(runs)
@@ -82,9 +83,9 @@ def bench(before: sqlite3.Connection, after: sqlite3.Connection, sql: str, runs:
             break
     n = min(len(ms["before"]), len(ms["after"]))
     if n == 0:
-        return {"label": LABEL, "verdict": "inconclusive", "reason": stopped or "no timed runs", "sqlite_version": sqlite3.sqlite_version}
+        return {"label": LABEL, "verdict": "inconclusive", "reason": stopped or "no timed runs", "sqlite_version": get_engine().version}
     b, a = stats(ms["before"][:n]), stats(ms["after"][:n])
-    out = {"label": LABEL, "sqlite_version": sqlite3.sqlite_version, "runs_requested": runs, "runs_completed": n,
+    out = {"label": LABEL, "sqlite_version": get_engine().version, "runs_requested": runs, "runs_completed": n,
            "warmup_runs": WARMUP, "order": "".join(order), "before": b, "after": a, **verdict(b, a)}
     if stopped or n < runs:
         out["note"] = stopped or "stopped early"

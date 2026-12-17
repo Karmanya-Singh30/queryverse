@@ -342,5 +342,5 @@ def user_alternative(con, sql: str, label: str = "user alternative", original: s
 
 
 def sqlite_complete(sql: str) -> bool:
-    import sqlite3
-    return sqlite3.complete_statement(sql.rstrip() + "\n;")
+    from .engine import get_engine
+    return get_engine().complete(sql)
