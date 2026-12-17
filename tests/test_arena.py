@@ -237,3 +237,19 @@ def test_minor_fixes(con):  # M1, M2, M5
     assert c["risks"] is None and "column names differ" in c["comparison"]["note"]
     r = go(con, "select id from a", ["select id from a"], index_ddl="create index i on a(k)")
     assert r["index"] is None and r["size"] is None
+
+
+def test_limit_without_order_is_not_rankable(con):  # A4
+    r = go(con, "select id from a limit 2", ["select id from a limit 2"])
+    c = r["candidates"][0]
+    assert c["comparison"]["verdict"] == "not_comparable" and not c["comparison"]["rankable"]
+
+
+def test_sharp_float_case(con):  # review addendum C2
+    r = go(con, "select 12345678949.0", ["select 12345678900.0"], float_tol=0)
+    assert verdicts(r) == ["different"]
+
+
+def test_in_to_join_star_skipped(con):  # A5
+    out = rewrites.generate("select * from a where id in (select k from a)", con)
+    assert not any(a["kind"] == "in_to_join" for a in out["alternatives"]) if "alternatives" in out else True

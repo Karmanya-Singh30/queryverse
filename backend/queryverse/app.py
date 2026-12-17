@@ -1,4 +1,4 @@
-import gc, os, tempfile
+import gc, os, tempfile, threading
 from fastapi import FastAPI, HTTPException, UploadFile
 from pydantic import BaseModel, Field, StrictInt
 from fastapi.responses import Response
@@ -116,16 +116,35 @@ def _hist(id_, fn, *a, sub=None, **kw):
         raise HTTPException(400, str(e))
 
 
+_HEAVY = threading.BoundedSemaphore(1)  # one experiment or arena at a time per server: each copies the db and can run for minutes
+
+
+def _heavy_slot():
+    if not _HEAVY.acquire(blocking=False):
+        raise HTTPException(429, "another experiment or arena run is in progress; try again when it finishes")
+
+
+def _save(id_, sub, sql, out):
+    try:
+        return history.save(ws.base_path(id_).parent / sub if sub else ws.base_path(id_).parent, id_, sql, out)
+    except KeyError:  # the db was deleted while the run was going: still return the result
+        return {"saved": False, "save_error": "the database was deleted during the run"}
+
+
 @app.post("/api/dbs/{id_}/experiment")
 def run_experiment(id_: str, e: Exp):
-    con = _con(id_)
+    _heavy_slot()
+    con = None
     try:
+        con = _con(id_)
         out = experiment.experiment(con, e.sql, e.ddl, e.timeout, e.max_rows, e.runs)
     except execsql.Rejected as ex:
         raise HTTPException(400, str(ex))
     finally:
-        con.close()  # an open handle would block deleting the db on Windows
-    s = history.save(ws.base_path(id_).parent, id_, e.sql, out)
+        if con is not None:
+            con.close()  # an open handle would block deleting the db on Windows
+        _HEAVY.release()
+    s = _save(id_, None, e.sql, out)
     return {**out, **{("saved" if k == "saved" else "experiment_id" if k == "id" else "save_error"): v for k, v in s.items()}}
 
 
@@ -161,14 +180,18 @@ def get_rewrites(id_: str, q: Q):
 
 @app.post("/api/dbs/{id_}/arena")
 def run_arena(id_: str, a: Arena):
-    con = _con(id_)
+    _heavy_slot()
+    con = None
     try:
+        con = _con(id_)
         out = arena.arena(con, a.sql, a.candidates, a.index_ddl, a.timeout, a.max_rows, a.runs, a.float_tol)
     except execsql.Rejected as ex:
         raise HTTPException(400, str(ex))
     finally:
-        con.close()
-    s = history.save(ws.base_path(id_).parent / "arena", id_, a.sql, out)  # arena/history/, removed with the db
+        if con is not None:
+            con.close()
+        _HEAVY.release()
+    s = _save(id_, "arena", a.sql, out)  # arena/history/, removed with the db
     return {**out, **{("saved" if k == "saved" else "arena_id" if k == "id" else "save_error"): v for k, v in s.items()}}
 
 

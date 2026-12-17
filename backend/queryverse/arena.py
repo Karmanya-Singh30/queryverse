@@ -5,7 +5,7 @@ Wording rule: a result is only ever "same on this data" (equal result multiset o
 Truncated, errored, timed-out or nondeterministic candidates are "not comparable" and are never ranked.
 Timing reuses bench.py (alternating warm runs, noisy and min-effect gates); no speedup is claimed without its verdict.
 """
-import math
+import gc, json, math
 import re, os, platform, shutil, sqlite3, sys, tempfile, time
 from collections import Counter
 import sqlglot
@@ -46,6 +46,11 @@ def _check_candidates(cands) -> list[dict]:
         wi, lab = c.get("with_index", False), c.get("label", f"candidate {i + 1}")
         if not isinstance(wi, bool) or not isinstance(lab, str):
             raise Rejected(f"candidate {i + 1}: with_index must be a boolean and label a string")
+        if c.get("risks") is not None:
+            try:
+                json.dumps(c["risks"], allow_nan=False)
+            except (ValueError, TypeError) as e:
+                raise Rejected(f"candidate {i + 1}: risks must be plain JSON (no NaN or Infinity)") from e
         out.append({"sql": c["sql"], "label": lab[:MAX_LABEL] or f"candidate {i + 1}", "with_index": wi,
                     "source": c.get("source") if c.get("source") in ("generated", "user") else "user", "kind": str(c.get("kind", "user"))[:40],
                     "risks": c["risks"] if isinstance(c.get("risks"), list) and len(c["risks"]) <= 10 and len(str(c["risks"])) <= 4000 else None})
@@ -281,8 +286,10 @@ def arena(base: sqlite3.Connection, sql: str, candidates: list, index_ddl: str |
             c["comparison"]["statement"] = WORDING[v]
             if v in (SAME, SAME_TOL) and [x.lower() for x in c["columns"]] != [x.lower() for x in res_o["columns"]]:
                 c["comparison"]["note"] = f"column names differ: original {res_o['columns']}, candidate {c['columns']}; values compared by position"
-            if limit_no_order and v != NOT_COMPARABLE:
-                c["comparison"]["note"] = "the original has LIMIT without ORDER BY: which rows it returns is unspecified"
+            if limit_no_order and v in (SAME, SAME_TOL, DIFFERENT):  # which rows LIMIT picks depends on the plan, so equality means nothing
+                c["comparison"] = {"verdict": NOT_COMPARABLE, "rankable": False, "statement": WORDING[NOT_COMPARABLE],
+                                   "reason": "the original has LIMIT without ORDER BY: which rows it returns is unspecified and can change with the plan"}
+                v = NOT_COMPARABLE
             if runs is not None:
                 if not c["comparison"]["rankable"]:
                     c["bench"] = {"skipped": "not rankable (different, truncated, errored or nondeterministic)"}
@@ -318,3 +325,8 @@ def arena(base: sqlite3.Connection, sql: str, candidates: list, index_ddl: str |
             except sqlite3.Error:
                 pass
         shutil.rmtree(d, ignore_errors=True)
+        if os.path.exists(d):
+            gc.collect()
+            shutil.rmtree(d, ignore_errors=True)
+            if os.path.exists(d):
+                print(f"queryverse: could not remove arena temp dir {d}; it is swept at next start", file=sys.stderr)

@@ -95,3 +95,45 @@ def test_delete_db_removes_arena_history(client):
     c.post(f"/api/dbs/{d}/arena", json={"sql": "select 1", "candidates": ["select 1"]})
     assert c.delete(f"/api/dbs/{d}").status_code == 200
     assert c.get(f"/api/dbs/{d}/arena").status_code == 404
+
+
+def test_busy_gives_429_and_releases(client):
+    c, d = client
+    assert appmod._HEAVY.acquire(blocking=False)
+    try:
+        assert c.post(f"/api/dbs/{d}/arena", json=BODY).status_code == 429
+        assert c.post(f"/api/dbs/{d}/experiment", json={"sql": SQL, "ddl": "create index i on orders(customer_id)"}).status_code == 429
+    finally:
+        appmod._HEAVY.release()
+    assert c.post(f"/api/dbs/{d}/arena", json=BODY).status_code == 200
+    assert c.post(f"/api/dbs/{d}/arena", json={"sql": "drop table orders", "candidates": ["select 1"]}).status_code == 400
+    assert c.post(f"/api/dbs/{d}/arena", json=BODY).status_code == 200  # a rejected run released the slot too
+
+
+def test_nan_in_risks_is_400_before_the_run(client):
+    c, d = client
+    r = c.post(f"/api/dbs/{d}/arena", content='{"sql":"select 1","candidates":[{"sql":"select 1","risks":[NaN]}]}', headers={"content-type": "application/json"})
+    assert r.status_code == 400 and "NaN" in r.text
+
+
+def test_delete_during_run_does_not_500(client, monkeypatch):
+    c, d = client
+    real, real_bp, gone = appmod.arena.arena, appmod.ws.base_path, []
+    def arena_then_gone(*a, **k):
+        out = real(*a, **k)
+        gone.append(1)  # from here on the db "no longer exists" (the delete landed after con.close())
+        return out
+    def base_path(id_):
+        if gone:
+            raise KeyError(id_)
+        return real_bp(id_)
+    monkeypatch.setattr(appmod.arena, "arena", arena_then_gone)
+    monkeypatch.setattr(appmod.ws, "base_path", base_path)
+    r = c.post(f"/api/dbs/{d}/arena", json={"sql": SQL, "candidates": [SQL]})
+    assert r.status_code == 200 and r.json()["saved"] is False and "deleted" in r.json()["save_error"]
+
+
+def test_query_memory_cap(client):  # the one-line recursive zeroblob repro, 100 rows
+    c, d = client
+    r = c.post(f"/api/dbs/{d}/query", json={"sql": "with recursive r(i) as (select 1 union all select i+1 from r limit 100) select zeroblob(9999999) z from r", "max_rows": 100})
+    assert r.status_code == 200 and r.json()["truncated"] is True and len(r.json()["rows"]) < 10

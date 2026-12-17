@@ -183,6 +183,8 @@ def _in_to_exists(tree, con, negated):
 
 def _in_to_join(tree, con):
     tree = tree.copy()
+    if any(isinstance(e, exp.Star) or (isinstance(e, exp.Column) and isinstance(e.this, exp.Star)) for e in tree.expressions):
+        raise _Skip("SELECT * would also return the helper column added by the join; list the columns instead")
     n, top = _find_in(tree, False)
     conj = _where_conjuncts(tree)
     if not any(c is top for c in conj):
