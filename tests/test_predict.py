@@ -113,19 +113,46 @@ def test_r3_not_referenced(shop, ws, sql):
 
 def test_r3_ambiguous_name_is_may(shop, ws):
     c = con(shop, ws)
-    for sql in ("select total from (select total from orders)",               # subquery source: cannot resolve with certainty
-                "select id as total from orders order by total"):             # select alias with the dropped column's name
+    for sql in ("select id as total from orders order by total",              # select alias with the dropped column's name
+                "select total from orders o join (select 1 as k) s on s.k = o.id",  # opaque source in the same scope
+                ):
         p = [x for x in run(c, [sql], D)["per_query"][0]["predictions"] if x["rule"] == "dropped_column_referenced"]
         assert p and p[0]["check"]["strength"] == "may" and "may fail" in p[0]["claim"], sql
 
 
-def test_r3_star_is_shape_change_and_scores(shop, ws):
+def test_r3_star_is_shape_change_scored_from_column_lists_only(shop, ws):
     c = con(shop, ws)
     r = run(c, [SELECT_ALL], D)
     p = [x for x in r["per_query"][0]["predictions"] if x["rule"] == "dropped_column_referenced"]
     assert p and "result shape changes" in p[0]["claim"]
-    s = P.predict_outcome(r, workload.run_workload(c, [SELECT_ALL], D, max_rows=10000))
-    assert s["per_query"][0]["outcomes"][0]["observed"] == "held"
+    w = workload.run_workload(c, [SELECT_ALL], D, max_rows=10000)
+    obs = lambda w: P.predict_outcome(r, w)["per_query"][0]["outcomes"][0]["observed"]
+    assert obs(w) == "not testable"                                            # the real workload has no column lists: no guessing from rows
+    for rows_before in (0, 4):                                                 # row count and emptiness must not matter
+        w["queries"][0].update(rows_before=rows_before, columns_before=["id", "customer_id", "total", "status"], columns_after=["id", "customer_id", "status"])
+        assert obs(w) == "held"
+    w["queries"][0].update(columns_after=["id", "customer_id", "total", "status"])
+    assert obs(w) == "did not hold"
+
+
+def test_r3_star_only_in_outermost_select_list(shop, ws):
+    c = con(shop, ws)
+    for sql in ("select id from (select * from orders)", "select id from customers c where exists (select * from orders o where o.customer_id = c.id)",
+                "select * from customers where id in (select customer_id from orders)"):
+        assert not [p for p in run(c, [sql], D)["per_query"][0]["predictions"] if p["check"].get("mode") == "star"], sql
+    assert [p for p in run(c, ["select o.* from orders o join customers c on c.id = o.customer_id"], D)["per_query"][0]["predictions"] if p["check"].get("mode") == "star"]
+
+
+def test_r3_cte_shadow_and_scopes(shop, ws):
+    c = con(shop, ws)
+    ex = lambda sql, sp=D: [p for p in run(c, [sql], sp)["per_query"][0]["predictions"] if p["check"].get("mode") == "explicit"]
+    assert not ex("with orders as (select 1 as total) select orders.total from orders")        # a CTE named like the table, qualified ref
+    assert not ex("with orders as (select 1 as total) select total from orders")
+    # alias x is orders in the outer scope and customers in the subquery: the outer x.id is not customers.id
+    dc = dict(kind="drop_column", table="customers", column="id")
+    assert not ex("select x.id from orders x where exists (select 1 from customers x)", dc)
+    assert ex("select x.id from customers x where exists (select 1 from orders x)", dc)[0]["check"]["strength"] == "will"
+    assert ex("select x.total from customers c join orders x on x.customer_id = c.id")[0]["check"]["strength"] == "will"
 
 
 def test_r3_explicit_scores_held_and_other_query_unaffected(shop, ws):
@@ -222,3 +249,61 @@ def test_language_scrub_all_rules(idx, ws):
             for s in _strings(obj):
                 assert not any(b.search(s) for b in BAD), s
     assert seen == {"scan_to_search", "dropped_index_used", "dropped_column_referenced", "growth_class"}
+
+
+# C1: pairing
+def test_scorecard_requires_matching_workload(shop, ws):
+    c = con(shop, ws)
+    qs = ["select total from orders where id < 3", "select id from orders where id < 3"]
+    r = run(c, qs, D)
+    w = workload.run_workload(c, qs, D, max_rows=10000)
+    assert P.predict_outcome(r, w)["counts"]["held"] == 1
+    other = workload.run_workload(c, qs, dict(D, column="status"), max_rows=10000)    # same queries, different change
+    swapped = {**w, "queries": w["queries"][::-1]}                                        # same change, different order
+    for bad in (other, swapped, {**w, "queries": w["queries"][:1]}, {"queries": w["queries"]}, {}):
+        s = P.predict_outcome(r, bad)
+        assert s["counts"]["held"] == 0 and s["counts"]["not_held"] == 0
+        assert all(o["observed"] == "not testable" and o["detail"] == "workload does not match this prediction" for a in s["per_query"] for o in a["outcomes"])
+
+
+# I3
+def test_r4_product_needs_a_join_not_union_or_subquery(shop, ws):
+    c = con(shop, ws)
+    cls = lambda q: [p["check"]["cls"] for p in run(c, [q], D)["per_query"][0]["predictions"] if p["rule"] == "growth_class"]
+    assert cls("select * from orders a, customers b") == ["product"]
+    assert "product" not in cls("select id from orders where status = 'new' union all select id from customers")
+    assert "product" not in cls("select id from orders where status = 'new' and id in (select id from customers where name = 'x')")
+    b = run(c, ["select * from orders a, customers b"], D)["per_query"][0]["predictions"][-1]["basis"]
+    assert "may rescan" in b and "nested" not in b
+
+
+def test_r4_duckdb_hash_join_is_not_product(tmp_path):
+    duckdb = pytest.importorskip("duckdb")
+    k = duckdb.connect(str(tmp_path / "d.duckdb"))
+    k.execute("create table t as select range a from range(1000)"); k.execute("create table u as select range a from range(1000)")
+    r = P.predict(k, ["select * from t join u on t.a = u.a"], None, "duckdb")
+    assert [p["check"]["cls"] for p in r["per_query"][0]["predictions"]] == ["linear"]
+    with pytest.raises(Rejected): P.predict(k, ["delete from t"], None, "duckdb")
+
+
+# I4, I5, non-select
+def test_r2_reorder_is_case_insensitive():
+    plan = [{"detail": "SEARCH o USING INDEX ix_cs (customer_id=? AND status=?)", "children": []}]
+    spec = dict(kind="reorder_index", table="orders", index="ix_cs", columns=["STATUS", "CUSTOMER_ID"])
+    assert P._r2(plan, spec, None) == []                                      # both columns still match: nothing lost
+    assert P._r2(plan, dict(spec, columns=["STATUS", "OTHER"]), None)         # a real loss is still found
+
+
+def test_r2_drop_held_needs_changed_plan(idx, ws):
+    c = con(idx, ws)
+    q, spec = "select * from orders where total > 490", dict(kind="drop_index", table="orders", index="ix_t")
+    r = run(c, [q], spec)
+    w = workload.run_workload(c, [q], spec, max_rows=10000)
+    assert P.predict_outcome(r, w)["per_query"][0]["outcomes"][0]["observed"] == "held"
+    w["queries"][0]["plan_diff"] = dict(w["queries"][0]["plan_diff"], changed=False)
+    assert P.predict_outcome(r, w)["per_query"][0]["outcomes"][0]["observed"] == "not testable"
+
+
+def test_non_select_rejected_by_predict(shop, ws):
+    for q in ("delete from orders", "pragma table_info(orders)", "create index zz on orders(id)"):
+        with pytest.raises(Rejected): run(con(shop, ws), [q], CI)

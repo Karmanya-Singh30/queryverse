@@ -4,7 +4,7 @@ Words are limited on purpose: no timings, no speedup numbers, no "equivalent". E
 rule proves the claim from the plan or the parse tree, and carries its basis. predict_outcome() then scores them against a measured workload run.
 Rules: scan_to_search (R1), dropped_index_used (R2), dropped_column_referenced (R3), growth_class (R4, plan shape only, SQLite or DuckDB).
 """
-import re
+import hashlib, json, re
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
@@ -50,34 +50,54 @@ def _tcols(con, table) -> set:
 
 
 class _Q:
-    """Parse facts about one query: sources by alias, whether sources are opaque (CTE/subquery), select aliases."""
+    """Parse facts about one query. Names are resolved scope by scope (each SELECT sees its own FROM/JOIN sources, then enclosing SELECTs);
+    CTE names, subqueries and tables the database does not know are opaque sources."""
     def __init__(self, con, sql):
         self.tree = sqlglot.parse_one(sql, read="sqlite")
-        self.amap = {}
-        self.count = {}
-        for t in self.tree.find_all(exp.Table):
-            self.amap[(t.alias_or_name or "").lower()] = t.name.lower()
-            self.count[t.name.lower()] = self.count.get(t.name.lower(), 0) + 1
-        self.opaque = any(True for _ in self.tree.find_all(exp.CTE, exp.Subquery))
+        self.ctes = {c.alias.lower() for c in self.tree.find_all(exp.CTE)}
         self.cols = {}
-        for tn in self.count:
-            try:
-                self.cols[tn] = _tcols(con, tn)
-            except Exception:  # unknown table or CTE name: treated as opaque
-                self.cols[tn] = set(); self.opaque = True
-        self.sel_alias = {a.alias.lower() for a in self.tree.find_all(exp.Alias)}
+        for t in self.tree.find_all(exp.Table):
+            n = t.name.lower()
+            if n not in self.ctes and n not in self.cols:
+                try:
+                    self.cols[n] = _tcols(con, n) or None
+                except Exception:  # unknown table: opaque
+                    self.cols[n] = None
 
-    def alias_of(self, col, table):
-        """The alias of `table` this Column refers to, "?" if it may refer to it, None if it does not."""
-        q = col.table.lower()
-        if q:
-            return q if self.amap.get(q) == table else None
-        n = col.name.lower()
-        if n not in self.cols.get(table, ()):
-            return None
-        if any(n in c for t, c in self.cols.items() if t != table) or self.count[table] > 1 or n in self.sel_alias:
-            return "?"
-        return "?" if self.opaque else next(a for a, t in self.amap.items() if t == table)
+    def sources(self, sel) -> dict:
+        """alias -> table name, or None when the source is opaque (subquery, CTE, unknown table, anything else)."""
+        out = {}
+        for i, f in enumerate([sel.args.get("from_")] + [j for j in sel.args.get("joins") or []]):
+            n = f.this if f is not None else None
+            if n is None:
+                continue
+            if isinstance(n, exp.Table) and n.name.lower() not in self.ctes and self.cols.get(n.name.lower()):
+                out[(n.alias_or_name or "").lower()] = n.name.lower()
+            else:
+                out[(getattr(n, "alias_or_name", "") or f"#{i}").lower()] = None
+        return out
+
+    def resolve(self, col, table):
+        """The alias of `table` that Column `col` refers to; "?" if it may refer to it; None if it does not."""
+        qual, name, hedge = col.table.lower(), col.name.lower(), False
+        sel = col.find_ancestor(exp.Select)
+        while sel is not None:
+            src = self.sources(sel)
+            if qual:
+                if qual in src:
+                    return None if src[qual] != table else ("?" if hedge else qual)
+            else:
+                has = [a for a, t in src.items() if t == table]
+                alias_hit = name in {a.alias.lower() for a in sel.expressions if isinstance(a, exp.Alias)}
+                others = any(t != table and t and name in self.cols[t] for t in src.values())
+                opaque = any(t is None for t in src.values())
+                if has and name in self.cols[table]:
+                    return "?" if (len(has) > 1 or others or opaque or alias_hit or hedge) else has[0]
+                if others and not alias_hit:
+                    return None
+                hedge = hedge or opaque or alias_hit
+            sel = sel.find_ancestor(exp.Select)
+        return None
 
 
 def _lead_preds(q, table, lead):
@@ -89,7 +109,7 @@ def _lead_preds(q, table, lead):
         sides = [p.this, p.args.get("expression")] if isinstance(p, exp.EQ) else [p.this]
         for s in sides:
             if isinstance(s, exp.Column) and s.name.lower() == lead.lower():
-                a = q.alias_of(s, table)
+                a = q.resolve(s, table)
                 if a and a != "?":
                     out.add(a)
     return out
@@ -119,7 +139,7 @@ def _r2(plan, spec, schema):
     new, out = spec["columns"], []
     for cols in uses:
         k = 0
-        while k < len(new) and new[k] in cols:
+        while k < len(new) and new[k].lower() in {c.lower() for c in cols}:
             k += 1
         if cols and k < len(cols):
             out.append(_p("dropped_index_used", f"The plan uses index {spec['index']} on ({', '.join(cols)}) today; after the reorder it may match fewer "
@@ -132,11 +152,9 @@ def _r2(plan, spec, schema):
 
 def _r3(q, spec):
     t, col, out = spec["table"].lower(), spec["column"].lower(), []
-    if t not in q.count:
-        return out
     for c in q.tree.find_all(exp.Column):
-        if c.name.lower() == col:
-            a = q.alias_of(c, t)
+        if c.name.lower() == col and not isinstance(c.this, exp.Star):
+            a = q.resolve(c, t)
             if a:
                 sure = a != "?"
                 out.append(_p("dropped_column_referenced",
@@ -145,33 +163,53 @@ def _r3(q, spec):
                               " resolves to this table." if sure else " may resolve to this table (ambiguous name, alias or subquery)."),
                               mode="explicit", strength="will" if sure else "may"))
                 break
-    for s in q.tree.find_all(exp.Star):
-        if isinstance(s.parent, exp.Count):
-            continue
-        qual = s.parent.table.lower() if isinstance(s.parent, exp.Column) else ""
-        if (qual and q.amap.get(qual) == t) or (not qual and t in q.count):
-            out.append(_p("dropped_column_referenced", f"The result shape changes: SELECT * also returns {spec['column']} today and will not after the change.",
-                          "Parse tree: the query selects all columns of this table.", mode="star", strength="will"))
-            break
+    top = q.tree
+    if isinstance(top, exp.Select):  # a star only changes the result shape when it is in the outermost select list
+        src = q.sources(top)
+        for s in top.expressions:
+            st = s if isinstance(s, exp.Star) else s.this if isinstance(s, exp.Column) and isinstance(s.this, exp.Star) else None
+            if st is not None and ((s is st and t in src.values()) or (s is not st and src.get(s.table.lower()) == t)):
+                out.append(_p("dropped_column_referenced", f"The result shape changes: SELECT * also returns {spec['column']} today and will not after the change.",
+                              "Parse tree: the outermost select list takes all columns of this table.", mode="star", strength="will", column=spec["column"]))
+                break
     return out
 
 
-def _r4(plan):
+def _side_scans(ns) -> bool:
+    """Two or more full scans side by side under one parent (SQLite lists the tables of one join loop as siblings)."""
+    return sum(n["full_scan"] for n in ns) >= 2 or any(_side_scans(n["children"]) for n in ns)
+
+
+def _r4(plan, duck=False):
     nodes = list(_walk(plan))
     scans = [n for n in nodes if n["full_scan"]]
     sort = any("TEMP B-TREE" in n["detail"] or n.get("name") in ("ORDER_BY", "TOP_N") for n in nodes)
-    if len(scans) > 1:
+    nl = any(n.get("name") in ("NESTED_LOOP_JOIN", "BLOCKWISE_NL_JOIN", "CROSS_PRODUCT", "PIECEWISE_MERGE_JOIN") for n in nodes)
+    if len(scans) > 1 and (nl if duck else _side_scans(plan)):
         c, cls = "Work likely grows with the product of the sizes of the scanned tables as rows grow.", "product"
-        b = "Plan shows more than one full scan, so a join without an index probes one scan per row of the other."
+        b = "Plan shows full scans of more than one table in one join, with no index to search, so it may rescan one table for each row of the other."
     elif sort:
         c, cls = "Work likely grows roughly as n log n as rows grow.", "n_log_n"
-        b = "Plan sorts without an index (a temp sort step)."
+        b = "Plan sorts without an index (a sort step)."
     elif scans:
         c, cls = "Work likely grows roughly linearly as rows grow.", "linear"
-        b = "Plan shows one full scan and no sort step."
+        b = "Plan shows full scans and no sort step, and no join that rescans a table."
     else:
         return []
     return [_p("growth_class", c, b + " Growth class only; no size or time is implied.", cls=cls)]
+
+
+def _pairing(spec, queries) -> str:
+    return hashlib.sha256(json.dumps({"change": spec, "sql": list(queries)}, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _check_select(sql):
+    try:
+        t = sqlglot.parse_one(sql, read="sqlite")
+    except SqlglotError:
+        return  # the engine's own explain decides
+    if not isinstance(t, exp.Query):
+        raise Rejected("only SELECT queries can be predicted")
 
 
 def predict(con, queries, spec, engine=None) -> dict:
@@ -188,14 +226,16 @@ def predict(con, queries, spec, engine=None) -> dict:
         note += " On this engine only the growth-class rule runs."
     elif kind not in ("create_index", "reorder_index", "drop_index", "drop_column"):
         note += " No rule covers this change kind; only the growth-class rule runs."
+    duck = eng.name == "duckdb"
     for sql in queries:
+        _check_select(sql)
         plan = plan_duckdb.explain(con, sql) if eng.name == "duckdb" else explain(con, sql, engine=eng.name)
         preds = []
         if sqlite and kind in ("create_index", "reorder_index", "drop_index", "drop_column"):
             try:
                 q = _Q(con, sql)
-            except SqlglotError as e:
-                per.append({"sql": sql, "predictions": _r4(plan), "skipped": f"could not parse the query: {e}"})
+            except SqlglotError:
+                per.append({"sql": sql, "predictions": _r4(plan, duck), "skipped": "the query could not be parsed, so only the growth-class rule ran"})
                 continue
             if kind in ("create_index", "reorder_index"):
                 preds += _r1(q, plan, spec, schema)
@@ -203,8 +243,8 @@ def predict(con, queries, spec, engine=None) -> dict:
                 preds += _r2(plan, spec, schema)
             if kind == "drop_column":
                 preds += _r3(q, spec)
-        per.append({"sql": sql, "predictions": preds + _r4(plan)})
-    return {"badge": "PREDICTION", "per_query": per, "note": note}
+        per.append({"sql": sql, "predictions": preds + _r4(plan, duck)})
+    return {"badge": "PREDICTION", "per_query": per, "note": note, "change": spec, "pairing": _pairing(spec, queries)}
 
 
 def _obs(p, q):
@@ -214,13 +254,17 @@ def _obs(p, q):
         return "not testable", "growth over table size is not observable in one workload run"
     state = q.get("state")
     if rule == "dropped_column_referenced":
+        if c["mode"] == "star":  # shape is judged from column lists only; row counts and row equality say nothing about it
+            b, a = q.get("columns_before"), q.get("columns_after")
+            if state != "ok" or not isinstance(b, list) or not isinstance(a, list):
+                return "not testable", "the workload result has no column lists for this query"
+            had, has = c["column"].lower() in [x.lower() for x in b], c["column"].lower() in [x.lower() for x in a]
+            return (("held", "the column is in the result before and not after") if had and not has else
+                    ("did not hold", "the column is still in the result") if has else ("not testable", "the column was not in the result before"))
         if state == "breaks":
-            return "held", "the query failed on the changed copy"
+            return "held", "the query failed on the changed copy (cause not checked)"
         if state != "ok":
             return "not testable", "the changed copy was not available"
-        if c["mode"] == "star":
-            eq = q.get("multiset_equal")
-            return (("did not hold", "the rows are the same on this data") if eq else ("held", "the rows differ on this data")) if eq is not None else ("not testable", "result was truncated")
         return ("not testable", "the query still ran; a 'may' claim is not refuted by that") if c["strength"] == "may" else ("did not hold", "the query still ran")
     if state != "ok":
         return "not testable", "the query did not run on both sides"
@@ -230,24 +274,26 @@ def _obs(p, q):
     before, after = _index_uses(q["plan_before"], c["index"]), _index_uses(q["plan_after"], c["index"])
     if not before:
         return "not testable", "the measured plan did not use the index before the change"
-    if c["mode"] == "drop":
-        return ("held", "the index is gone and the plan changed") if not after else ("did not hold", "the index still appears in the plan")
+    if c["mode"] == "drop":  # the index cannot appear after a drop, so only a changed plan is evidence
+        return ("held", "the index is no longer in the plan and the plan changed") if q["plan_diff"]["changed"] and not after else ("not testable", "the plan did not change")
     if not after:
         return "held", "the plan no longer uses the index"
     return (("held", "the plan constrains fewer columns of the index") if len(after[0]) < len(before[0]) else ("did not hold", "the plan constrains as many columns as before"))
 
 
 def predict_outcome(predictions, workload_result) -> dict:
-    """Score a predict() result against a run_workload() result for the same queries, in the same order. Unknown = not testable."""
-    pq, wq = predictions["per_query"], workload_result["queries"]
-    if len(pq) != len(wq):
-        raise Rejected("predictions and workload cover a different number of queries")
+    """Score a predict() result against a run_workload() result. The workload must be for the same queries, in order, and the same change;
+    otherwise everything is not testable. Unknown = not testable."""
+    pq, wq = predictions["per_query"], (workload_result or {}).get("queries") or []
+    spec = ((workload_result or {}).get("change") or {}).get("spec")
+    paired = (len(pq) == len(wq) and predictions.get("pairing") is not None
+              and _pairing(spec, [q.get("sql") for q in wq]) == predictions["pairing"])
     out, n = [], {"held": 0, "not_held": 0, "not_testable": 0}
-    for a, q in zip(pq, wq):
+    for i, a in enumerate(pq):
         rows = []
         for p in a["predictions"]:
             try:
-                o, d = _obs(p, q)
+                o, d = _obs(p, wq[i]) if paired else ("not testable", "workload does not match this prediction")
             except Exception:  # an unexpected plan shape must never read as "held"
                 o, d = "not testable", "the measured plan could not be read"
             n[{"held": "held", "did not hold": "not_held"}.get(o, "not_testable")] += 1
