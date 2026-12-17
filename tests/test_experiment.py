@@ -127,7 +127,7 @@ def test_name_collision_renamed(shop, ws):
 
 def test_bench_gets_two_ro_handles(shop, ws, monkeypatch):
     seen = {}
-    def fake(b, a, *args):
+    def fake(b, a, *args, **kw):
         seen["b"] = len(experiment._names(b)); seen["a"] = len(experiment._names(a))
         with pytest.raises(sqlite3.OperationalError):
             a.execute("create table z(x)")

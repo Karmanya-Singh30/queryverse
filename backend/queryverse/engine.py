@@ -17,14 +17,27 @@ class Rejected(Exception):
 
 
 class Engine:
-    """Interface. open_ro, create, complete, guarded, explain, copy, db_bytes, validate_ddl, apply_ddl, index_bytes, names, version."""
+    """Interface; every method below must be provided by an engine (missing ones raise NotImplementedError, not AttributeError)."""
     name: str
     capabilities: dict
+    Error: type = Exception  # driver error base class
+
+    version: str = ""
+
+    def require(self, cap: str) -> None:
+        """Gate for engine-specific paths: refuse cleanly when this engine lacks the capability."""
+        if not self.capabilities.get(cap):
+            raise Rejected(f"{cap} is not supported on {self.name}")
+
+    def _missing(self, *a, **k):
+        raise NotImplementedError(f"{self.name} engine does not implement this")
+
+    open_ro = create = complete = check_sql = guarded = explain = copy = db_bytes = names = validate_ddl = apply_ddl = index_bytes = _missing
 
 
 class SqliteEngine(Engine):
     name = "sqlite"
-    capabilities = {"indexes": True, "explain_analyze": False, "index_experiments": True, "candidates": True, "rewrites": True}
+    capabilities = {"indexes": True, "explain_analyze": False, "index_experiments": True, "candidates": True, "rewrites": True, "schema": True}
     Error = sqlite3.Error
 
     @property
@@ -44,6 +57,11 @@ class SqliteEngine(Engine):
 
     def complete(self, sql: str) -> bool:
         return sqlite3.complete_statement(sql.rstrip() + "\n;")  # newline so a trailing -- comment can't swallow the ;
+
+    def check_sql(self, sql: str) -> None:
+        """Called before every user statement runs; an engine rejects multi-statement/unsafe SQL here."""
+        if not self.complete(sql):
+            raise Rejected("incomplete statement")
 
     @staticmethod
     def _auth(action, a1, a2, db, src):
@@ -139,7 +157,7 @@ class SqliteEngine(Engine):
 
     def index_bytes(self, path: str, name: str):
         """The index's own page bytes via dbstat, or None when unavailable."""
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
         try:
             try:
                 n = con.execute("select sum(pgsize) from dbstat where name=?", (name,)).fetchone()[0]

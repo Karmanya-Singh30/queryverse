@@ -45,8 +45,8 @@ def verdict(b: dict, a: dict) -> dict:
     return {"verdict": "inconclusive", "reason": "min..max ranges overlap", "ranges_overlap": True}
 
 
-def _once(con, sql, timeout, max_rows) -> float:
-    with guarded(con, timeout):  # guard setup stays outside the timed section
+def _once(con, sql, timeout, max_rows, engine=None) -> float:
+    with guarded(con, timeout, engine):  # guard setup stays outside the timed section
         t0 = time.perf_counter_ns()
         n = len(con.execute(sql).fetchmany(max_rows + 1))  # drain fully; rankable results fit under the cap
         dt = time.perf_counter_ns() - t0
@@ -56,7 +56,7 @@ def _once(con, sql, timeout, max_rows) -> float:
 
 
 def bench(before, after, sql: str, runs: int, timeout=5.0, max_rows=10000,
-          sql_after: str | None = None, budget: float = MAX_TOTAL_S) -> dict:
+          sql_after: str | None = None, budget: float = MAX_TOTAL_S, engine=None) -> dict:
     """`sql_after` (default: same SQL) lets the Arena time a rewrite on the `after` side; `budget` can only shorten MAX_TOTAL_S."""
     runs = check_runs(runs)
     timeout, max_rows = check_limits(timeout, max_rows)
@@ -71,7 +71,7 @@ def bench(before, after, sql: str, runs: int, timeout=5.0, max_rows=10000,
         for name in (("before", "after") if i % 2 == 0 else ("after", "before")):  # alternate pair order: cancels first-vs-second bias
             clamped = t_end - time.monotonic() < timeout
             try:
-                t = _once(sides[name], sql if name == "before" or sql_after is None else sql_after, max(0.05, min(timeout, t_end - time.monotonic())), max_rows)
+                t = _once(sides[name], sql if name == "before" or sql_after is None else sql_after, max(0.05, min(timeout, t_end - time.monotonic())), max_rows, engine)
             except Rejected:
                 if not clamped:
                     raise  # the caller's own timeout, row cap or statement error
@@ -83,9 +83,9 @@ def bench(before, after, sql: str, runs: int, timeout=5.0, max_rows=10000,
             break
     n = min(len(ms["before"]), len(ms["after"]))
     if n == 0:
-        return {"label": LABEL, "verdict": "inconclusive", "reason": stopped or "no timed runs", "sqlite_version": get_engine().version}
+        return {"label": LABEL, "verdict": "inconclusive", "reason": stopped or "no timed runs", "sqlite_version": get_engine(engine).version}
     b, a = stats(ms["before"][:n]), stats(ms["after"][:n])
-    out = {"label": LABEL, "sqlite_version": get_engine().version, "runs_requested": runs, "runs_completed": n,
+    out = {"label": LABEL, "sqlite_version": get_engine(engine).version, "runs_requested": runs, "runs_completed": n,
            "warmup_runs": WARMUP, "order": "".join(order), "before": b, "after": a, **verdict(b, a)}
     if stopped or n < runs:
         out["note"] = stopped or "stopped early"

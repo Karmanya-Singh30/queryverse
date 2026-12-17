@@ -3,6 +3,7 @@ from fastapi import FastAPI, HTTPException, UploadFile
 from pydantic import BaseModel, Field, StrictInt
 from fastapi.responses import Response
 from . import arena, candidates, diagnose, execsql, experiment, history, ingest, plan, report, rewrites
+from .engine import get_engine
 from .workspace import Workspace
 
 MAX_UPLOAD = 200 << 20
@@ -38,6 +39,21 @@ def _con(id_):
         return ws.open_base(id_)
     except KeyError:
         raise HTTPException(404, "unknown database")
+    except ValueError as e:  # meta.json names an engine this build does not have
+        raise HTTPException(400, str(e))
+
+
+def _eng(id_, cap=None) -> str:
+    """Engine name of this db (never defaulted here); `cap` gates SQLite-only endpoints with a 400."""
+    try:
+        name = ws.engine_name(id_)
+        if cap:
+            get_engine(name).require(cap)
+        return name
+    except KeyError:
+        raise HTTPException(404, "unknown database")
+    except (ValueError, execsql.Rejected) as e:
+        raise HTTPException(400, str(e))
 
 
 @app.get("/api/dbs")
@@ -65,13 +81,14 @@ async def upload(file: UploadFile):  # uploaded copy is a temp file, deleted aft
 
 @app.get("/api/dbs/{id_}/schema")
 def get_schema(id_: str):
+    _eng(id_, "schema")
     return ingest.schema(_con(id_))
 
 
 @app.post("/api/dbs/{id_}/query")
 def query(id_: str, q: Q):
     try:
-        return execsql.run(_con(id_), q.sql, q.timeout, q.max_rows)
+        return execsql.run(_con(id_), q.sql, q.timeout, q.max_rows, engine=_eng(id_))
     except execsql.Rejected as e:
         raise HTTPException(400, str(e))
 
@@ -79,7 +96,7 @@ def query(id_: str, q: Q):
 @app.post("/api/dbs/{id_}/plan")
 def get_plan(id_: str, q: Q):
     try:
-        return plan.explain(_con(id_), q.sql, timeout=q.timeout)
+        return plan.explain(_con(id_), q.sql, timeout=q.timeout, engine=_eng(id_))
     except execsql.Rejected as e:
         raise HTTPException(400, str(e))
 
@@ -87,6 +104,7 @@ def get_plan(id_: str, q: Q):
 @app.post("/api/dbs/{id_}/diagnose")
 def get_diagnose(id_: str, q: Q):
     try:
+        _eng(id_, "indexes")
         return diagnose.diagnose(_con(id_), q.sql, timeout=q.timeout)
     except execsql.Rejected as e:
         raise HTTPException(400, str(e))
@@ -94,12 +112,14 @@ def get_diagnose(id_: str, q: Q):
 
 @app.get("/api/dbs/{id_}/indexes")
 def get_indexes(id_: str):
+    _eng(id_, "indexes")
     return diagnose.indexes(_con(id_))
 
 
 @app.post("/api/dbs/{id_}/candidates")
 def get_candidates(id_: str, q: Q):
     try:
+        _eng(id_, "candidates")
         return candidates.candidates(_con(id_), q.sql, timeout=q.timeout)
     except execsql.Rejected as e:
         raise HTTPException(400, str(e))
@@ -136,8 +156,9 @@ def run_experiment(id_: str, e: Exp):
     _heavy_slot()
     con = None
     try:
+        en = _eng(id_, "index_experiments")
         con = _con(id_)
-        out = experiment.experiment(con, e.sql, e.ddl, e.timeout, e.max_rows, e.runs)
+        out = experiment.experiment(con, e.sql, e.ddl, e.timeout, e.max_rows, e.runs, engine=en)
     except execsql.Rejected as ex:
         raise HTTPException(400, str(ex))
     finally:
@@ -173,6 +194,7 @@ def delete_experiment(id_: str, exp_id: str):
 @app.post("/api/dbs/{id_}/rewrites")
 def get_rewrites(id_: str, q: Q):
     try:
+        _eng(id_, "rewrites")
         return rewrites.generate(q.sql, _con(id_), q.timeout)
     except execsql.Rejected as e:
         raise HTTPException(400, str(e))
@@ -183,8 +205,9 @@ def run_arena(id_: str, a: Arena):
     _heavy_slot()
     con = None
     try:
+        en = _eng(id_, "index_experiments")
         con = _con(id_)
-        out = arena.arena(con, a.sql, a.candidates, a.index_ddl, a.timeout, a.max_rows, a.runs, a.float_tol)
+        out = arena.arena(con, a.sql, a.candidates, a.index_ddl, a.timeout, a.max_rows, a.runs, a.float_tol, engine=en)
     except execsql.Rejected as ex:
         raise HTTPException(400, str(ex))
     finally:

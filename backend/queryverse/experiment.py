@@ -8,7 +8,7 @@ import sqlglot
 from sqlglot import exp
 from collections import Counter
 from . import bench
-from .engine import MAX_GROWTH, get_engine
+from .engine import get_engine
 from .execsql import Rejected, check_limits, run
 from .plan import explain
 from .workspace import open_ro
@@ -92,6 +92,7 @@ def experiment(base, sql: str, ddl: str, timeout=5.0, max_rows=1000, runs=None, 
     if not isinstance(ddl, str) or not ddl.strip() or len(ddl) > MAX_DDL or not isinstance(sql, str) or len(sql) > MAX_SQL:
         raise Rejected(f"ddl must be 1..{MAX_DDL} characters and sql at most {MAX_SQL}")  # before any copy or parse
     eng = get_engine(engine)
+    eng.require("index_experiments")
     if eng.db_bytes(base) > MAX_DB_BYTES:
         raise Rejected("database too large for an experiment copy")
     d = tempfile.mkdtemp(prefix="qv-exp-")
@@ -136,7 +137,7 @@ def experiment(base, sql: str, ddl: str, timeout=5.0, max_rows=1000, runs=None, 
         elif equal is None:
             out["warning"] = "results truncated at max_rows; equivalence not checked, candidate must not be ranked"
         if runs is not None:
-            out["bench"] = bench.bench(bc, ac, sql, runs, timeout, max_rows) if out["rankable"] else {"skipped": "not rankable (mismatch or truncated)"}
+            out["bench"] = bench.bench(bc, ac, sql, runs, timeout, max_rows, engine=engine) if out["rankable"] else {"skipped": "not rankable (mismatch or truncated)"}
         return out
     finally:
         for c in cons:

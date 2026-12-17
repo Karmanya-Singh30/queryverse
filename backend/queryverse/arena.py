@@ -197,13 +197,13 @@ def _rank(cands: list[dict], timed: bool) -> list[dict]:
     return [{"label": c["label"], "id": c["id"], "rank": c["rank"], "reason": c["rank_reason"]} for c in sorted(cands, key=lambda c: (c["rank"] is None, c["rank"] or 0))]
 
 
-def environment(base) -> dict:
-    return {"python": sys.version.split()[0], "sqlite_version": get_engine().version, "platform": platform.platform(),
+def environment(base, engine=None) -> dict:
+    return {"python": sys.version.split()[0], "sqlite_version": get_engine(engine).version, "platform": platform.platform(),
             "cpu_count": os.cpu_count(), "page_size": base.execute("pragma page_size").fetchone()[0]}
 
 
 def arena(base, sql: str, candidates: list, index_ddl: str | None = None, timeout=5.0, max_rows=10000,
-          runs=None, float_tol=FLOAT_TOL) -> dict:
+          runs=None, float_tol=FLOAT_TOL, engine=None) -> dict:
     """`base` is the read-only source handle. `runs` None = no benchmark, else 1..50 warm runs per candidate."""
     timeout, max_rows = check_limits(timeout, max_rows)
     if runs is not None:
@@ -217,7 +217,9 @@ def arena(base, sql: str, candidates: list, index_ddl: str | None = None, timeou
     cands = _check_candidates(candidates)
     if any(c["with_index"] for c in cands) and index_ddl is None:
         raise Rejected("a candidate asks for the index but no index_ddl was given")
-    if get_engine().db_bytes(base) > MAX_DB_BYTES:
+    eng = get_engine(engine)
+    eng.require("index_experiments")
+    if eng.db_bytes(base) > MAX_DB_BYTES:
         raise Rejected("database too large for an arena copy")
     t_start = time.monotonic()
     left = lambda: TOTAL_BUDGET_S - (time.monotonic() - t_start)
@@ -232,34 +234,34 @@ def arena(base, sql: str, candidates: list, index_ddl: str | None = None, timeou
     try:
         pp, ip = os.path.join(d, "plain.db"), os.path.join(d, "indexed.db")
         step("the copy")
-        experiment._copy(base, pp)
-        pc = open_ro(pp)
+        experiment._copy(base, pp, engine)
+        pc = open_ro(pp, engine)
         cons.append(pc)
         try:
-            res_o = run(pc, sql, step("the original"), max_rows, raw=True)  # the original must itself pass the allowlist and run
-            plan_o = explain(pc, sql, timeout=step("the original plan"))
+            res_o = run(pc, sql, step("the original"), max_rows, raw=True, engine=engine)  # the original must itself pass the allowlist and run
+            plan_o = explain(pc, sql, timeout=step("the original plan"), engine=engine)
         except Rejected as e:
             raise Rejected(f"the original query failed: {e}") from e
         idx, ic, idx_size = None, None, None
         if index_ddl is not None:
             ddl, renamed = index_ddl, None
             want = experiment._ddl_name(ddl)
-            if want and want.lower() in experiment._names(pc):
+            if want and want.lower() in experiment._names(pc, engine):
                 renamed, i = want, 1
-                while f"{want}_qvexp{i}".lower() in experiment._names(pc):
+                while f"{want}_qvexp{i}".lower() in experiment._names(pc, engine):
                     i += 1
                 ddl = experiment._rename(ddl, f"{want}_qvexp{i}")
-            name, table = experiment.validate_ddl(pc, ddl)
+            name, table = experiment.validate_ddl(pc, ddl, engine)
             if any(c["with_index"] for c in cands):  # M5: always validated, built only if some candidate uses it
                 step("the index build")
                 shutil.copyfile(pp, ip)
-                experiment.apply_ddl(ip, ddl, step("the index build"))
-                ic = open_ro(ip)
+                experiment.apply_ddl(ip, ddl, step("the index build"), engine)
+                ic = open_ro(ip, engine)
                 cons.append(ic)
-                if name.lower() not in experiment._names(ic):
+                if name.lower() not in experiment._names(ic, engine):
                     raise Rejected("index was not created")
                 step("the size scan")
-                idx_size = {**experiment._index_bytes(ip, name, experiment._bytes(pp)), "db_bytes_before": experiment._bytes(pp), "db_bytes_after": experiment._bytes(ip)}
+                idx_size = {**experiment._index_bytes(ip, name, experiment._bytes(pp), engine), "db_bytes_before": experiment._bytes(pp), "db_bytes_after": experiment._bytes(ip)}
                 idx = {"name": name, "table": table, "ddl": ddl, "renamed_from": renamed}
         ordered, limit_no_order = _has_order(sql)
         nd_orig = sorted(set(rewrites.nondeterministic(sql)) | set(_view_nondet(pc, sql)))
@@ -269,11 +271,11 @@ def arena(base, sql: str, candidates: list, index_ddl: str | None = None, timeou
             c = {**c, "id": f"c{n + 1}", "plan": None, "plan_diff": None, "error": None, "rows": None, "truncated": None, "bench": None}
             con = ic if c["with_index"] else pc
             try:
-                res = run(con, c["sql"], step("this candidate"), max_rows, raw=True)
+                res = run(con, c["sql"], step("this candidate"), max_rows, raw=True, engine=engine)
                 total_bytes += res_bytes(res)
                 if total_bytes > MAX_ARENA_BYTES:
                     raise Rejected("arena result memory cap reached; use fewer rows or columns")
-                c["plan"] = explain(con, c["sql"], timeout=step("this candidate's plan"))
+                c["plan"] = explain(con, c["sql"], timeout=step("this candidate's plan"), engine=engine)
                 c["rows"], c["truncated"], c["columns"], c["ms_first_run"] = len(res["rows"]), res["truncated"], res["columns"], res["ms"]
                 c["plan_diff"] = _plan_diff(plan_o, c["plan"])
                 nd = sorted(set(nd_orig) | set(rewrites.nondeterministic(c["sql"])) | set(_view_nondet(con, c["sql"])))
@@ -297,7 +299,7 @@ def arena(base, sql: str, candidates: list, index_ddl: str | None = None, timeou
                     c["bench"] = {"skipped": "arena time budget exhausted"}
                 else:
                     try:
-                        c["bench"] = bench.bench(pc, con, sql, runs, timeout, max_rows, sql_after=c["sql"], budget=min(bench.MAX_TOTAL_S, left()))
+                        c["bench"] = bench.bench(pc, con, sql, runs, timeout, max_rows, sql_after=c["sql"], budget=min(bench.MAX_TOTAL_S, left()), engine=engine)
                     except Rejected as e:
                         c["bench"] = {"skipped": f"benchmark failed: {e}"}
             c["tradeoffs"] = _tradeoffs(c, sql, idx_size)
@@ -316,13 +318,13 @@ def arena(base, sql: str, candidates: list, index_ddl: str | None = None, timeou
                            "max_candidates": MAX_CANDIDATES},
                 "seeds": {"random": None, "note": "no pseudo-random choices are made; benchmark run order alternates deterministically (see bench.order)"},
                 "equivalence_wording": "A candidate is called 'same on this data' only when its result multiset equals the original's on this snapshot; this is empirical, not a proof of equivalence.",
-                "bench_label": bench.LABEL if runs is not None else None, "environment": environment(base), "sqlite_version": get_engine().version,
+                "bench_label": bench.LABEL if runs is not None else None, "environment": environment(base, engine), "sqlite_version": eng.version,
                 "elapsed_s": round(time.monotonic() - t_start, 2)}
     finally:
         for c in cons:
             try:
                 c.close()
-            except get_engine().Error:
+            except eng.Error:
                 pass
         shutil.rmtree(d, ignore_errors=True)
         if os.path.exists(d):
