@@ -173,7 +173,7 @@ def delete_experiment(id_: str, exp_id: str):
 @app.post("/api/dbs/{id_}/rewrites")
 def get_rewrites(id_: str, q: Q):
     try:
-        return rewrites.generate(q.sql, _con(id_))
+        return rewrites.generate(q.sql, _con(id_), q.timeout)
     except execsql.Rejected as e:
         raise HTTPException(400, str(e))
 

@@ -1,5 +1,5 @@
 """Workspace: imported DBs live as base.db copies; originals are only ever opened mode=ro."""
-import shutil, sqlite3, uuid
+import re, shutil, sqlite3, uuid
 from pathlib import Path
 
 
@@ -41,8 +41,10 @@ class Workspace:
         return id_
 
     def base_path(self, id_: str) -> Path:
+        if not isinstance(id_, str) or not re.fullmatch(r"[0-9a-f]{8}", id_):  # ids are uuid4().hex[:8]; no path syntax ever reaches the filesystem
+            raise KeyError(id_)
         p = (self.root / id_ / "base.db")
-        if p.resolve().parent.parent != self.root or not p.exists():  # blocks ../ ids
+        if p.resolve().parent.parent != self.root or not p.exists():
             raise KeyError(id_)
         return p
 

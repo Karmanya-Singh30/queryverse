@@ -137,3 +137,29 @@ def test_query_memory_cap(client):  # the one-line recursive zeroblob repro, 100
     c, d = client
     r = c.post(f"/api/dbs/{d}/query", json={"sql": "with recursive r(i) as (select 1 union all select i+1 from r limit 100) select zeroblob(9999999) z from r", "max_rows": 100})
     assert r.status_code == 200 and r.json()["truncated"] is True and len(r.json()["rows"]) < 10
+
+
+def test_strict_id_format(client):
+    c, d = client
+    assert c.get(f"/api/dbs/{d}/arena").status_code == 200
+    for bad in ("x%5C..%5C" + d, "..", "%2e%2e", "C:", d.upper(), d + "0", d[:-1], "x%5C..%5C" + d.upper()):
+        for m, u in (("get", f"/api/dbs/{bad}/arena"), ("get", f"/api/dbs/{bad}/schema"), ("delete", f"/api/dbs/{bad}")):
+            r = getattr(c, m)(u)
+            assert r.status_code in (404, 405), (bad, m, r.status_code)
+        assert c.post(f"/api/dbs/{bad}/arena", json=BODY).status_code == 404
+    with pytest.raises(KeyError):
+        appmod.ws.base_path("x\\..\\" + d)
+    assert c.get(f"/api/dbs/{d}/arena").status_code == 200  # nothing was deleted by the alias attempts
+    assert c.delete(f"/api/dbs/{d}").status_code == 200
+
+
+def test_keyset_probe_uses_request_timeout(client, monkeypatch):
+    c, d = client
+    seen = []
+    real = appmod.rewrites.execsql.run
+    def spy(con, sql, timeout, *a, **k):
+        seen.append(timeout)
+        return real(con, sql, timeout, *a, **k)
+    monkeypatch.setattr(appmod.rewrites.execsql, "run", spy)
+    r = c.post(f"/api/dbs/{d}/rewrites", json={"sql": "select id from orders order by id limit 10 offset 100", "timeout": 2.5})
+    assert r.status_code == 200 and seen == [2.5], (r.text[:300], seen)

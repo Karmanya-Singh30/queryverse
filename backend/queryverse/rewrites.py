@@ -4,13 +4,15 @@ Nothing here claims a rewrite is "equivalent". Every alternative carries `equiva
 Arena (arena.py) can say "same result on this data" after running it. Rewrites are conservative: when a precondition
 cannot be established (name capture, aggregates, LIMIT in the subquery, ...) the rewrite is listed under `skipped` with the reason.
 """
-import re
+import contextvars, re
 import sqlglot
 from sqlglot.errors import SqlglotError
 from sqlglot import exp
 from sqlglot.optimizer.simplify import simplify
 from . import execsql, plan
 from .execsql import Rejected
+
+_TIMEOUT = contextvars.ContextVar("qv_rewrite_timeout", default=5.0)  # the request's timeout, for the one data probe
 
 MAX_SQL = 20000
 CLAIM = "not verified: run it in the Arena to see whether the result is the same on this data"
@@ -240,7 +242,7 @@ def _offset_to_keyset(tree, con):
         q.set("expressions", [key.copy()])
         q.set("limit", exp.Limit(expression=exp.Literal.number(1)))
         q.set("offset", exp.Offset(expression=exp.Literal.number(m - 1)))
-        rows = execsql.run(con, q.sql(dialect="sqlite"), 5.0, 1, raw=True)["rows"]
+        rows = execsql.run(con, q.sql(dialect="sqlite"), _TIMEOUT.get(), 1, raw=True)["rows"]
         if not rows or rows[0][0] is None or isinstance(rows[0][0], (bytes, bytearray)):
             raise _Skip("no non-NULL sort key at the page boundary on this data")
         bound = exp.convert(rows[0][0])
@@ -288,11 +290,12 @@ _SPECS = [
 ]
 
 
-def generate(sql: str, con=None) -> dict:
+def generate(sql: str, con=None, timeout: float = 5.0) -> dict:
     """-> {"alternatives": [...], "skipped": [{"kind", "reason"}], "original_nondeterministic": [...]}.
     With `con` (read-only), generated SQL is compile-checked through the SELECT allowlist and unqualified columns / keyset
     boundaries can be resolved; a candidate that does not compile is skipped, never returned."""
     tree = parse(sql)
+    _TIMEOUT.set(timeout)
     if con is not None:
         plan.explain(con, sql)  # the original must itself pass the allowlist
     out, skipped = [], []
