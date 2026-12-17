@@ -1,0 +1,89 @@
+"""Warm-run benchmark of one query on two connections (before/after an index). Not a cold-cache measurement.
+
+Runs are interleaved B,A,B,A... so slow drift (CPU clocks, other load) hits both sides alike. A speedup ratio is
+reported only when the two sides' min..max ranges do not overlap and neither side is noisy; otherwise the verdict says why not.
+"""
+import math, sqlite3, statistics, time
+from .execsql import Rejected, check_limits, guarded
+
+MAX_RUNS, WARMUP, MIN_RUNS_FOR_VERDICT = 50, 2, 5
+MAX_TOTAL_S = 20.0  # whole benchmark, warmup included; a run in flight can overshoot by at most its own (budget-clamped) timeout
+MIN_EFFECT = 1.10  # median ratio below this is not claimed, even with disjoint ranges
+NOISY = 0.5  # (max-min)/median above this on either side: no speedup claim
+LABEL = "warm runs, same process, page cache warm: not a cold-cache or production measurement"
+
+
+def check_runs(runs):
+    if isinstance(runs, bool) or not isinstance(runs, int) or not 1 <= runs <= MAX_RUNS:
+        raise Rejected(f"runs must be an integer 1..{MAX_RUNS}")
+    return runs
+
+
+def stats(ms: list[float]) -> dict:
+    s = sorted(ms)
+    med = statistics.median(s)
+    q = statistics.quantiles(s, n=4, method="inclusive") if len(s) > 1 else [s[0]] * 3
+    return {"runs_ms": ms, "n": len(s), "median_ms": med, "min_ms": s[0], "max_ms": s[-1],
+            "spread_ms": s[-1] - s[0], "iqr_ms": q[2] - q[0],
+            "mad_ms": statistics.median(abs(x - med) for x in s)}
+
+
+def verdict(b: dict, a: dict) -> dict:
+    if min(b["n"], a["n"]) < MIN_RUNS_FOR_VERDICT:
+        return {"verdict": "inconclusive", "reason": f"fewer than {MIN_RUNS_FOR_VERDICT} runs per side"}
+    noisy = [k for k, s in (("before", b), ("after", a)) if s["median_ms"] <= 0 or s["spread_ms"] / s["median_ms"] > NOISY]
+    if noisy:
+        return {"verdict": "noisy", "reason": f"spread/median above {NOISY} on: {', '.join(noisy)}; no speedup claimed"}
+    if a["max_ms"] < b["min_ms"] or b["max_ms"] < a["min_ms"]:
+        faster = "after" if a["max_ms"] < b["min_ms"] else "before"
+        r = b["median_ms"] / a["median_ms"] if faster == "after" else a["median_ms"] / b["median_ms"]
+        if r < MIN_EFFECT:
+            return {"verdict": "inconclusive", "reason": f"ranges disjoint but median ratio {r:.3f} is below {MIN_EFFECT}", "ranges_overlap": False}
+        return {"verdict": f"{faster}_faster", "ranges_overlap": False, "median_ratio_faster_over_slower": round(r, 3),
+                "basis": "ratio of medians of warm runs; not a confidence interval"}
+    return {"verdict": "inconclusive", "reason": "min..max ranges overlap", "ranges_overlap": True}
+
+
+def _once(con, sql, timeout, max_rows) -> float:
+    with guarded(con, timeout):  # guard setup stays outside the timed section
+        t0 = time.perf_counter_ns()
+        n = len(con.execute(sql).fetchmany(max_rows + 1))  # drain fully; rankable results fit under the cap
+        dt = time.perf_counter_ns() - t0
+    if n > max_rows:
+        raise Rejected("result exceeds max_rows; not benchmarked")
+    return dt / 1e6
+
+
+def bench(before: sqlite3.Connection, after: sqlite3.Connection, sql: str, runs: int, timeout=5.0, max_rows=10000) -> dict:
+    runs = check_runs(runs)
+    timeout, max_rows = check_limits(timeout, max_rows)
+    t_end = time.monotonic() + MAX_TOTAL_S
+    sides, order, ms = {"before": before, "after": after}, [], {"before": [], "after": []}
+    stopped = None
+    for i in range(WARMUP + runs):
+        left = t_end - time.monotonic()
+        if left < 0.05:
+            stopped = "time budget exhausted"
+            break
+        for name in (("before", "after") if i % 2 == 0 else ("after", "before")):  # alternate pair order: cancels first-vs-second bias
+            clamped = t_end - time.monotonic() < timeout
+            try:
+                t = _once(sides[name], sql, max(0.05, min(timeout, t_end - time.monotonic())), max_rows)
+            except Rejected:
+                if not clamped:
+                    raise  # the caller's own timeout, row cap or statement error
+                stopped = "time budget exhausted"
+                break
+            if i >= WARMUP:
+                ms[name].append(t); order.append(name[0].upper())
+        if stopped:
+            break
+    n = min(len(ms["before"]), len(ms["after"]))
+    if n == 0:
+        return {"label": LABEL, "verdict": "inconclusive", "reason": stopped or "no timed runs", "sqlite_version": sqlite3.sqlite_version}
+    b, a = stats(ms["before"][:n]), stats(ms["after"][:n])
+    out = {"label": LABEL, "sqlite_version": sqlite3.sqlite_version, "runs_requested": runs, "runs_completed": n,
+           "warmup_runs": WARMUP, "order": "".join(order), "before": b, "after": a, **verdict(b, a)}
+    if stopped or n < runs:
+        out["note"] = stopped or "stopped early"
+    return out

@@ -18,9 +18,9 @@ def _auth(action, a1, a2, db, src):
 
 def check_limits(timeout, max_rows):
     """Clamp to sane bounds; NaN/inf/non-positive would disable the deadline or the row cap."""
-    if not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
-        raise Rejected("timeout must be a positive finite number")
-    if not isinstance(max_rows, int) or max_rows < 1:
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or abs(timeout) > 1e9 or not math.isfinite(timeout) or timeout <= 0:
+        raise Rejected("timeout must be a positive finite number")  # abs() first: a 10**400 int would overflow in isfinite
+    if isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows < 1:
         raise Rejected("max_rows must be at least 1")
     return min(timeout, MAX_TIMEOUT), min(max_rows, MAX_ROWS)
 

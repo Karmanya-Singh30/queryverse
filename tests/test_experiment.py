@@ -125,14 +125,15 @@ def test_name_collision_renamed(shop, ws):
     assert r["index"]["renamed_from"] == "dup"
 
 
-def test_bench_hook_gets_two_ro_handles(shop, ws):
+def test_bench_gets_two_ro_handles(shop, ws, monkeypatch):
     seen = {}
-    def bench(b, a):
+    def fake(b, a, *args):
         seen["b"] = len(experiment._names(b)); seen["a"] = len(experiment._names(a))
         with pytest.raises(sqlite3.OperationalError):
             a.execute("create table z(x)")
         return {"ok": 1}
-    r = experiment.experiment(con(shop, ws), JOIN, DDL, bench=bench)
+    monkeypatch.setattr(experiment.bench, "bench", fake)
+    r = experiment.experiment(con(shop, ws), JOIN, DDL, runs=3)
     assert r["bench"] == {"ok": 1} and seen["a"] == seen["b"] + 1
 
 

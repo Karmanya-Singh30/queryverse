@@ -1,6 +1,6 @@
 import os, tempfile
 from fastapi import FastAPI, HTTPException, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 from . import candidates, diagnose, execsql, experiment, ingest, plan
 from .workspace import Workspace
 
@@ -18,6 +18,7 @@ class Q(BaseModel):
 class Exp(Q):
     max_rows: int = 10000  # equivalence is only checkable when nothing is truncated
     sql: str = Field(max_length=experiment.MAX_SQL)
+    runs: StrictInt | None = None  # opt-in benchmark; bounds checked in bench.check_runs
     ddl: str = Field(max_length=experiment.MAX_DDL)  # one CREATE INDEX, from /candidates or user-supplied; validated in experiment.validate_ddl
 
 
@@ -96,6 +97,6 @@ def get_candidates(id_: str, q: Q):
 @app.post("/api/dbs/{id_}/experiment")
 def run_experiment(id_: str, e: Exp):
     try:
-        return experiment.experiment(_con(id_), e.sql, e.ddl, e.timeout, e.max_rows)
+        return experiment.experiment(_con(id_), e.sql, e.ddl, e.timeout, e.max_rows, e.runs)
     except execsql.Rejected as ex:
         raise HTTPException(400, str(ex))

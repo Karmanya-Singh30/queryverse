@@ -1,12 +1,13 @@
 """Index experiment: copy the DB, add ONE candidate index to the copy only, compare plans / results / size, delete the copies.
 
 Equivalence here = same result multiset on THIS data (empirical, not a proof). Mismatched or non-comparable results are never rankable.
-Timing is deliberately absent: P4 (benchmark harness) plugs in through the `bench` hook.
+Timing lives in bench.py (opt-in via `runs`); it is skipped whenever the candidate is not rankable.
 """
 import os, shutil, sqlite3, tempfile, time
 import sqlglot
 from sqlglot import exp
 from collections import Counter
+from . import bench
 from .execsql import _BAD_FUNCS, Rejected, check_limits, run
 from .plan import explain
 from .workspace import open_ro
@@ -104,9 +105,11 @@ def _names(con) -> set:
     return {r[0].lower() for r in con.execute("select name from sqlite_master")}
 
 
-def experiment(base: sqlite3.Connection, sql: str, ddl: str, timeout=5.0, max_rows=1000, bench=None) -> dict:
-    """`base` is the read-only source handle. `bench(before_con, after_con)` (P4 hook) gets two read-only handles and may return a dict."""
+def experiment(base: sqlite3.Connection, sql: str, ddl: str, timeout=5.0, max_rows=1000, runs=None) -> dict:
+    """`base` is the read-only source handle. `runs` (None = off, else 1..50) adds a warm-run benchmark on the two copies."""
     timeout, max_rows = check_limits(timeout, max_rows)
+    if runs is not None:
+        bench.check_runs(runs)
     if not isinstance(ddl, str) or not ddl.strip() or len(ddl) > MAX_DDL or not isinstance(sql, str) or len(sql) > MAX_SQL:
         raise Rejected(f"ddl must be 1..{MAX_DDL} characters and sql at most {MAX_SQL}")  # before any copy or parse
     pages = base.execute("pragma page_count").fetchone()[0] * base.execute("pragma page_size").fetchone()[0]
@@ -171,8 +174,8 @@ def experiment(base: sqlite3.Connection, sql: str, ddl: str, timeout=5.0, max_ro
             out["warning"] = "result multisets differ on this data; candidate must not be ranked"
         elif equal is None:
             out["warning"] = "results truncated at max_rows; equivalence not checked, candidate must not be ranked"
-        if bench:
-            out["bench"] = bench(bc, ac)
+        if runs is not None:
+            out["bench"] = bench.bench(bc, ac, sql, runs, timeout, max_rows) if out["rankable"] else {"skipped": "not rankable (mismatch or truncated)"}
         return out
     finally:
         for c in cons:
