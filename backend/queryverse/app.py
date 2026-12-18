@@ -480,3 +480,14 @@ def delete_db(id_: str):  # removes base.db and its history with it
     except OSError as e:
         raise HTTPException(409, f"database is in use: {e.strerror}")
     return {"deleted": id_}
+
+
+# One-command local use: serve the built UI (frontend/dist) from the same port, after all /api routes.
+_DIST = os.path.join(os.path.dirname(__file__), "..", "..", "frontend", "dist")
+if os.path.isfile(os.path.join(_DIST, "index.html")):
+    from fastapi.staticfiles import StaticFiles
+
+    @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
+    def _no_such_api(rest: str):
+        raise HTTPException(404, "not found")
+    app.mount("/", StaticFiles(directory=_DIST, html=True), name="ui")

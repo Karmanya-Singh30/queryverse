@@ -22,7 +22,17 @@ Everything runs on your machine, uses no paid model, and never writes to the ori
 
 ## Try it
 
-You need Python 3.12+ and Node 22+. See [Run](#run) for the commands, then open http://localhost:5173. `python samples/make_samples.py <dir>` writes a sample `shop.db` (an unindexed join to optimise) and `weather.csv` to import.
+Needs Python 3.12+ and Node 22+ (Node is only used once, to build the UI).
+
+```powershell
+git clone https://github.com/Karmanya-Singh30/queryverse.git
+cd queryverse
+python start.py
+```
+
+`start.py` makes a `.venv`, installs the Python packages, builds the UI on first run, writes a sample `samples/shop.db` (an unindexed join to optimise), and opens http://127.0.0.1:8000. Import that file from the sidebar and go. It listens on localhost only. Set `QV_PORT` to change the port.
+
+For development with hot reload, see [Run](#run).
 
 ## What it does
 
