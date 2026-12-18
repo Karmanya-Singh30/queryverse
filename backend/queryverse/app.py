@@ -1,14 +1,34 @@
 import gc, os, tempfile, threading, time
 from typing import Annotated
+from urllib.parse import urlsplit
 from fastapi import FastAPI, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field, StrictBool, StrictInt
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import arena, candidates, diagnose, execsql, experiment, history, ingest, plan, plan_duckdb, predict, report, rewrites, scale, workload
 from .engine import get_engine
 from .workspace import Workspace
 
 MAX_UPLOAD = 200 << 20
 app = FastAPI(title="QUERYVERSE")
+LOCAL_HOSTS = ["127.0.0.1", "localhost"]
+
+
+@app.middleware("http")
+async def local_writes_only(request, call_next):
+    """No auth, so a web page the user visits must not be able to drive the API (a multipart POST needs no CORS preflight)."""
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = request.headers.get("origin")  # absent for curl and scripts; browsers always send it cross-site
+        if origin is not None and urlsplit(origin).hostname not in LOCAL_HOSTS:
+            return JSONResponse({"detail": "cross-site request refused"}, 403)
+        # shortcut: a chunked body has no length and is only capped after spooling; count bytes in ASGI if that ever matters
+        n = request.headers.get("content-length", "")
+        if n.isdigit() and int(n) > MAX_UPLOAD + (1 << 20):  # before the multipart parser spools it to %TEMP%
+            return JSONResponse({"detail": f"upload exceeds {MAX_UPLOAD >> 20} MB"}, 413)
+    return await call_next(request)
+
+
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)  # DNS rebinding: a foreign name pointed at 127.0.0.1
 ws = Workspace(os.environ.get("QV_WORKSPACE", "workspace"))
 experiment.sweep_stale()  # dirs of a crashed earlier run; an in-flight experiment is younger than 1h
 

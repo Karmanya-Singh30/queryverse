@@ -11,7 +11,7 @@ What QUERYVERSE does not guarantee, each stated with what was and was not tested
 - **History size.** Each experiment record is capped at 1 MB (larger records are not saved, and the experiment response says so) and at most 200 records are kept per database, so worst case is about 200 MB per database. Not tested at that volume.
 - **Deleting a database on Windows.** Deletion removes the database folder including its history. Open handles block deletion on Windows, so handles are closed before it. Tested on Windows only; Linux CI runs the same tests but that platform's behavior with open handles is different.
 - **Upload cap.** Uploads are limited to 200 MB (HTTP 413 above it). The over-cap path is tested by lowering the cap to 1 KB; a real 200 MB upload was not tested. Experiments also refuse databases over 500 MB, and an index build may add at most 256 MB to the copy.
-- **Not a sandbox.** Single user, local, no authentication; bind to localhost. A query that spends a very long time inside one SQLite call cannot be interrupted before it returns.
+- **Not a sandbox.** Single user, local, no authentication; bind to localhost. A query that spends a very long time inside one SQLite call cannot be interrupted before it returns. SQLite `LIKE`/`GLOB` patterns are limited to 100 characters for that reason. The API answers only to `127.0.0.1`/`localhost`. See [SECURITY-AUDIT.md](SECURITY-AUDIT.md).
 
 ## Optimisation Arena limits
 

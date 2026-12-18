@@ -1,5 +1,5 @@
 export type Column = { name: string; type: string; pk: boolean };
-export type Table = { table: string; columns: Column[]; indexes: string[]; rows: number };
+export type Table = { table: string; columns: Column[]; indexes: string[]; rows: number | null };
 export type QueryResult = { columns: string[]; rows: unknown[][]; truncated: boolean; ms: number };
 export type PlanNode = { id: number; detail: string; op: string; full_scan: boolean; children: PlanNode[]; est_rows?: number | null; actual_rows?: number | null; rows_scanned?: number | null; time?: number | null };
 

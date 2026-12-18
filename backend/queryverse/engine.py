@@ -16,6 +16,11 @@ class Rejected(Exception):
     pass
 
 
+def limit_like(con) -> None:
+    """LIKE/GLOB matching never reaches the progress handler, so a huge pattern would ignore the timeout."""
+    con.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 100)
+
+
 class Engine:
     """Interface; every method below must be provided by an engine (missing ones raise NotImplementedError, not AttributeError)."""
     name: str
@@ -46,6 +51,7 @@ class SqliteEngine(Engine):
 
     def open_ro(self, path):
         con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+        limit_like(con)
         con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 10_000_000)  # zeroblob/printf/replace blowups error out instead of eating RAM
         con.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
         con.execute("pragma trusted_schema=off")  # views/triggers in an untrusted file can't call unsafe functions
@@ -140,6 +146,7 @@ class SqliteEngine(Engine):
         """Build the (already validated) CREATE INDEX on a disposable writable copy, with growth, length and time bounds."""
         w = sqlite3.connect(path)
         try:
+            limit_like(w)
             w.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1_000_000)  # zeroblob()/printf() index expressions error out instead of filling the disk
             w.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
             w.execute("pragma trusted_schema=off")

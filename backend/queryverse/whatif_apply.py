@@ -6,7 +6,7 @@ size_before/size_after (page_count*page_size; after VACUUM when the change leave
 """
 import collections, os, re, shutil, sqlite3, tempfile, time
 from . import whatif
-from .engine import MAX_GROWTH, Rejected, get_engine
+from .engine import MAX_GROWTH, Rejected, get_engine, limit_like
 from .experiment import MAX_DB_BYTES
 
 S = sqlite3
@@ -118,6 +118,7 @@ def _run(path, spec, plan, timeout, res):
     kind, t = spec["kind"], spec["table"]
     w = sqlite3.connect(path, isolation_level=None)
     try:
+        limit_like(w)
         w.setlimit(S.SQLITE_LIMIT_LENGTH, 1_000_000)
         w.setconfig(S.SQLITE_DBCONFIG_DEFENSIVE, True)
         w.execute("pragma trusted_schema=off")

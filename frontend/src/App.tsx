@@ -22,7 +22,7 @@ function SchemaTree({ tables }: { tables: Table[] }) {
           <details>
             <summary>
               <span className="name">{t.table}</span>
-              <span className="num muted">{t.rows.toLocaleString()}</span>
+              <span className="num muted">{t.rows?.toLocaleString() ?? "?"}</span>
             </summary>
             <ul>
               {t.columns.map((c) => (

@@ -1,5 +1,5 @@
 """CSV ingestion (hostile input) and schema inspection."""
-import csv, itertools, os, re, shutil
+import csv, itertools, os, re, shutil, sqlite3, time
 from .engine import get_engine
 from .engine_duckdb import _duckdb
 from .experiment import MAX_DB_BYTES
@@ -7,6 +7,7 @@ from .workspace import Workspace
 
 MAX_CSV_ROWS = 1_000_000
 MAX_COLS = 256
+COUNT_BUDGET_S = 5.0  # schema row counts; past it a table shows rows=null
 
 
 def _ident(s: str, fallback: str) -> str:
@@ -128,10 +129,17 @@ def schema(con, engine="sqlite") -> list[dict]:
             out.append({"table": t if sch == "main" else f"{sch}.{t}", "columns": cols, "indexes": [], "rows": n})
         return out
     out = []
+    deadline = time.monotonic() + COUNT_BUDGET_S  # one budget for all counts: a hostile virtual table can count forever
     for name, sql in con.execute("select name, sql from sqlite_master where type='table' and name not like 'sqlite_%' order by name"):
         q = name.replace('"', '""')
         cols = [{"name": c[1], "type": c[2], "pk": bool(c[5])} for c in con.execute(f'pragma table_info("{q}")')]
         idx = [i[1] for i in con.execute(f'pragma index_list("{q}")')]
-        rows = con.execute(f'select count(*) from "{q}"').fetchone()[0]
+        con.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
+        try:
+            rows = con.execute(f'select count(*) from "{q}"').fetchone()[0]
+        except sqlite3.Error:
+            rows = None
+        finally:
+            con.set_progress_handler(None, 0)
         out.append({"table": name, "columns": cols, "indexes": idx, "rows": rows})
     return out
