@@ -238,4 +238,4 @@ examples/demo/         records the API responses the Pages demo replays (fronten
 
 ## Author
 
-Karmanya Singh ([@Karmanya-Singh30](https://github.com/Karmanya-Singh30)). No licence file has been added yet, so by default all rights are reserved.
+Karmanya Singh ([@Karmanya-Singh30](https://github.com/Karmanya-Singh30)). Released under the [MIT licence](LICENSE).
