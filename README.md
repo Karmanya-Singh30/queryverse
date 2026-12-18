@@ -1,8 +1,28 @@
 # QUERYVERSE
 
-Local-first SQL query optimisation lab for SQLite, with DuckDB as an optional second engine. Import a SQLite file or CSV (or a `.duckdb` file, Parquet or CSV into DuckDB), run read-only queries, read the query plan, get index suggestions, and test an index on a disposable copy before you touch anything. Everything runs on your machine.
+**Find out why a SQL query is slow, then test the fix on a disposable copy before you touch your data.**
 
-**Status: Phase 5 (What-If Laboratory) done.** Added in Phase 5: the What-If tab (see [What-If Laboratory](#what-if-laboratory)). Phase 4 added: DuckDB as an optional engine (see [DuckDB](#duckdb-optional)).  Phase 3 delivered: Done: import, schema browser, safe SELECT execution, plan tree, plan diagnostics, index candidates, index experiments on copies, warm-run benchmark, experiment history, and the Optimisation Arena (rewrite suggestions, ranked comparison of candidates on copies, history, HTML/JSON reports). Not yet: multi-database comparison. See [docs/LIMITS.md](docs/LIMITS.md) for what the results do and do not mean.
+[![CI](https://github.com/Karmanya-Singh30/queryverse/actions/workflows/ci.yml/badge.svg)](https://github.com/Karmanya-Singh30/queryverse/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.12+-blue)
+![Engines](https://img.shields.io/badge/SQLite-DuckDB_optional-lightgrey)
+![Tests](https://img.shields.io/badge/tests-532_passing-brightgreen)
+![Runs](https://img.shields.io/badge/runs-local_only,_no_LLM-informational)
+
+Import a SQLite file or a CSV (or a `.duckdb` file or Parquet into DuckDB), run a read-only query and read its plan.
+QUERYVERSE suggests indexes and rewrites, applies them to a copy, checks whether the result is the same on your data, benchmarks both and exports an offline report.
+Everything runs on your machine, uses no paid model, and never writes to the original database.
+
+**[Recorded demo](https://karmanya-singh30.github.io/queryverse/)** ·
+**[What it does not claim](docs/LIMITS.md)** ·
+**[Offline report example](examples/whatif-shop/run-report.html)**
+
+![The What-If tab on samples/shop.db, 1280 px](docs/screenshots/w7-1280-whatif.png)
+
+> **Research prototype.** One developer, one main test machine (Windows 11, SQLite 3.45.3). "Same result on this data" is a check on your snapshot, not a proof of equivalence. Predictions are claims, never times. Timings are warm runs. The demo link is a recorded replay, not a live server.
+
+## Try it
+
+You need Python 3.12+ and Node 22+. See [Run](#run) for the commands, then open http://localhost:5173. `python samples/make_samples.py <dir>` writes a sample `shop.db` (an unindexed join to optimise) and `weather.csv` to import.
 
 ## What it does
 
@@ -175,4 +195,37 @@ Phase 2 UI at 1280 and 375 px, light and dark, in `docs/screenshots/`: Diagnosti
 
 - The plan is `EXPLAIN QUERY PLAN` text only. SQLite gives no per-operator row counts or costs, so the UI shows none.
 - SQLite and (optionally) DuckDB. No authentication; bind to localhost. More in [docs/LIMITS.md](docs/LIMITS.md): same-result checks are empirical, benchmarks are warm-run, thresholds are untuned. What-If limits (rebuild refusals, scale caveats, untested paths) are listed there too.
+- A new index can make a query much slower when the database has no statistics: measured 19 ms to 1612 ms on `samples/shop.db`, about 5 ms after `ANALYZE` (details in LIMITS.md).
 - A query that spends a very long time inside one SQLite call cannot be interrupted before it returns; the 10 MB value limit covers the common cases (`zeroblob`, `printf`, `replace`), not every possible one.
+
+## Has it been tried?
+
+Yes, by tests and by hand, on this machine only:
+
+- 532 backend tests pass (`python -m pytest -q`), and CI runs a backend job, a DuckDB job and a frontend build.
+- The UI was checked in a browser at 375, 768 and 1280 px (`docs/screenshots/`). The What-If numbers above come from `examples/whatif-shop/measure.py`, run once.
+- The sandbox was tested against `ATTACH`, `COPY`, `read_csv`/`read_parquet` on arbitrary paths and `INSTALL`/`LOAD` on DuckDB, and against hostile SQL on SQLite.
+
+Not tried: cold-cache runs, other SQLite versions, databases over a few hundred MB, concurrent users, other operating systems, and a Predict result on DuckDB in the browser. There are no frontend tests.
+
+## Project layout
+
+```
+backend/queryverse/   FastAPI app: ingest, engines (SQLite, DuckDB), plan, diagnose, experiment,
+                      arena, rewrites, bench, predict, whatif, scale, report
+frontend/src/         React + Vite UI: Diagnostics, Experiments, Arena, Benchmark, What-If
+tests/                pytest suite and fixtures
+samples/              make_samples.py (generates shop.db and weather.csv)
+examples/whatif-shop/ measure.py, measured.json and three offline reports
+docs/                 LIMITS.md and screenshots
+site/                 the recorded demo published to GitHub Pages
+```
+
+## Docs
+
+- [docs/LIMITS.md](docs/LIMITS.md): what the results do and do not mean.
+- `examples/whatif-shop/measured.json`: the captured What-If run.
+
+## Author
+
+Karmanya Singh ([@Karmanya-Singh30](https://github.com/Karmanya-Singh30)). No licence file has been added yet, so by default all rights are reserved.

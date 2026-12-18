@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QUERYVERSE: recorded demo</title>
+<style>
+body{font:16px/1.55 system-ui,sans-serif;max-width:56rem;margin:2rem auto;padding:0 1rem;color:#1a1a1a}
+h1{margin-bottom:.2rem}h2{margin-top:2.2rem}img{max-width:100%;border:1px solid #ccc}
+.note{background:#fff3cd;padding:.7rem 1rem;border-left:4px solid #b58900}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:.3rem .5rem;text-align:left;vertical-align:top}
+code{background:#f1f1f1;padding:0 .2rem}figcaption{font-size:.9rem;color:#555}
+</style></head><body>
+<h1>QUERYVERSE</h1>
+<p><strong>A local-first lab for slow SQLite and DuckDB queries: read the plan, try an index or rewrite on a disposable copy, check the result is the same, benchmark it.</strong></p>
+<p class="note">This page is a <strong>recorded replay</strong>. There is no backend here and nothing on it runs. The screenshots and reports were captured once from a real run on one Windows machine (SQLite 3.45.3, <code>samples/shop.db</code>). To use the tool, run it locally: <a href="https://github.com/Karmanya-Singh30/queryverse">source and instructions</a>.</p>
+
+<h2>What-If Laboratory</h2>
+<figure><img src="img/w7-1280-whatif.png" alt="What-If tab"><figcaption>The What-If tab: one structured change, a prediction, a run on a copy.</figcaption></figure>
+<p>Query: <code>select c.id, count(*) n from customers c join orders o on o.customer_id=c.id where c.country='US' group by c.id</code> (491 rows). Change: <code>CREATE INDEX</code> on <code>orders(customer_id)</code>.</p>
+<table>
+<tr><th>Step</th><th>Recorded result</th></tr>
+<tr><td>Predict</td><td>Badged PREDICTION, never a time: the plan may switch from a full scan to an index search.</td></tr>
+<tr><td>Run on a copy (7 warm runs)</td><td>Same result on this data. Median 18.74 ms before, 2.09 ms after, verdict <code>after_faster</code>.</td></tr>
+<tr><td>Scale (replicated rows, synthetic)</td><td>50,000 rows 1.34 ms; 100,000 rows 2.85 ms; 250,000 rows 7.89 ms; 500,000 rows 15.41 ms.</td></tr>
+</table>
+<p>Offline reports from that run (no scripts, no external links): <a href="reports/run-report.html">run</a> · <a href="reports/scale-report.html">scale</a> · <a href="reports/compare-report.html">compare</a>.</p>
+
+<h2>When a change makes things worse</h2>
+<figure><img src="img/w7-1280-did-not-hold.png" alt="A prediction that did not hold"><figcaption>A scorecard marks each prediction held, did not hold, or not testable.</figcaption></figure>
+<p>An index on <code>customers(country)</code> slowed the same query from about 19 ms to about 1612 ms. The database has no <code>sqlite_stat1</code>, so the planner scanned 50,000 orders once per US customer; after <code>ANALYZE</code> it took about 5 ms. Details: <a href="https://github.com/Karmanya-Singh30/queryverse/blob/main/docs/LIMITS.md">docs/LIMITS.md</a>.</p>
+
+<h2>Optimisation Arena</h2>
+<figure><img src="img/a4-1280-result.png" alt="Arena result"><figcaption>Candidates ranked only when they return the same rows on this data and are clearly faster.</figcaption></figure>
+<figure><img src="img/a5-375-co-winners.png" alt="Arena co-winners at 375 px" style="max-width:20rem"></figure>
+
+<h2>DuckDB</h2>
+<figure><img src="img/f3-duckdb-whatif-1280.png" alt="DuckDB What-If tab"><figcaption>On DuckDB the What-If tab allows Predict only; Run, Scale and Compare are disabled.</figcaption></figure>
+
+<h2>How to read the numbers</h2>
+<ul>
+<li>"Same result on this data" means the same rows on this snapshot. It says nothing about other data.</li>
+<li>Timings are warm runs on one machine, run once. They are a record, not a benchmark suite.</li>
+<li>Scaled timings replicate rows, so the distribution is not preserved.</li>
+</ul>
+</body></html>
