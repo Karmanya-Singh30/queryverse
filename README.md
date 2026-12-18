@@ -12,13 +12,13 @@ Import a SQLite file or a CSV (or a `.duckdb` file or Parquet into DuckDB), run 
 QUERYVERSE suggests indexes and rewrites, applies them to a copy, checks whether the result is the same on your data, benchmarks both and exports an offline report.
 Everything runs on your machine, uses no paid model, and never writes to the original database.
 
-**[Recorded demo](https://karmanya-singh30.github.io/queryverse/)** ·
+**[Live UI, recorded replay](https://karmanya-singh30.github.io/queryverse/)** ·
 **[What it does not claim](docs/LIMITS.md)** ·
 **[Offline report example](examples/whatif-shop/run-report.html)**
 
 ![The What-If tab on samples/shop.db, 1280 px](docs/screenshots/w7-1280-whatif.png)
 
-> **Research prototype.** One developer, one main test machine (Windows 11, SQLite 3.45.3). "Same result on this data" is a check on your snapshot, not a proof of equivalence. Predictions are claims, never times. Timings are warm runs. The demo link is a recorded replay, not a live server.
+> **Research prototype.** One developer, one main test machine (Windows 11, SQLite 3.45.3). "Same result on this data" is a check on your snapshot, not a proof of equivalence. Predictions are claims, never times. Timings are warm runs. The demo link is the real UI answering from recorded API responses, not a live server.
 
 ## Try it
 
@@ -218,7 +218,7 @@ tests/                pytest suite and fixtures
 samples/              make_samples.py (generates shop.db and weather.csv)
 examples/whatif-shop/ measure.py, measured.json and three offline reports
 docs/                 LIMITS.md and screenshots
-site/                 the recorded demo published to GitHub Pages
+examples/demo/         records the API responses the Pages demo replays (frontend/src/demo.ts)
 ```
 
 ## Docs

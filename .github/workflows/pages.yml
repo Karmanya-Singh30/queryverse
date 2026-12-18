@@ -1,4 +1,4 @@
-# Manual trigger: `gh workflow run pages` publishes the site/ folder.
+# Manual trigger: `gh workflow run pages` builds the real frontend in recorded-replay mode and publishes it.
 name: pages
 on:
   workflow_dispatch:
@@ -17,9 +17,18 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci && npm run build -- --base=/queryverse/
+        working-directory: frontend
+        env:
+          VITE_DEMO: "1"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: frontend/dist
       - id: deployment
         uses: actions/deploy-pages@v4
