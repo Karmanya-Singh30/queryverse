@@ -23,10 +23,10 @@ Audited commit `d1d6ffe`; all `file:line` references below point at that commit.
 
 | Severity | Item | Where | Why left |
 |---|---|---|---|
-| Medium | The result byte cap does not bound a single row: a 1.8 KB query (or a hostile view) can make the server use about 2 GB of memory. SQLite's value limit is 10 MB, but a row may hold many such values. | `execsql.py:62-68`, `engine.py:47` | Needs a column or per-row budget that does not break legitimate wide tables. |
+| Medium | The result byte cap does not bound a single row: a 1.8 KB query, `select zeroblob(9999999), zeroblob(9999999), ...` with 100 such columns, peaked at about 2 GB of server memory (measured once). A view with 30 such columns in an uploaded file does the same on a smaller scale. SQLite's value limit is 10 MB, but a row may hold many such values. | `execsql.py:62-68`, `engine.py:47` | Needs a column or per-row budget that does not break legitimate wide tables. |
 | Low | DuckDB: `query('select current_sett' \|\| 'ing(...)')` gets past the deny list and reveals the temp directory path on the host. No file read or write followed from it. | `engine_duckdb.py:12`, `:60-70` | Information leak only; a proper fix is parser-level, not a bigger regex. |
 | Low | A chunked upload has no `Content-Length`, so it is still spooled to disk before the cap applies. Browsers do not send file uploads this way. | `app.py:126-135` | Needs a streaming size guard. |
-| Low | Some row counts have no time limit: CSV import check, DuckDB schema, scale lab. | `ingest.py:105`, `ingest.py:126`, `scale.py:167`, `scale.py:199` | Not reproduced as a hang. |
+| Low | Some row counts have no time limit: CSV import check, DuckDB schema, scale lab. | `ingest.py:104`, `ingest.py:125`, `scale.py:167`, `scale.py:199` | Not reproduced as a hang. |
 
 ## Probed and held
 
